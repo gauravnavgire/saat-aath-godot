@@ -1,0 +1,765 @@
+class_name MainTable
+extends Control
+
+enum Phase {
+	IDLE,
+	TRUMP_SELECTION,
+	PLAYER_TURN,
+	AI_TURN,
+	TRICK_PAUSE,
+	ROUND_OVER,
+}
+
+# Match state
+var round_number: int = 1
+var player_match_wins: int = 0
+var ai_match_wins: int = 0
+var player_is_dealer: bool = false # Round 1: AI deals, Player calls trump & leads first
+
+# Round state
+var phase: Phase = Phase.IDLE
+var trump_suit: CardData.Suit = CardData.Suit.SPADES
+var trump_chosen: bool = false
+var trick_number: int = 0
+var player_tricks: int = 0
+var ai_tricks: int = 0
+
+var deck_remaining: Array[CardData] = []
+var player_hand: Array[CardData] = []
+var ai_hand: Array[CardData] = []
+
+var player_stacks: Array[TableStack] = []
+var ai_stacks: Array[TableStack] = []
+
+# Current trick state
+var current_lead_owner: String = "player" # "player" or "ai"
+var led_card: CardData = null
+var follow_card: CardData = null
+
+# UI references
+var _match_label: Label
+var _trump_badge: PanelContainer
+var _trump_label: Label
+var _trick_label: Label
+
+var _ai_info_label: Label
+var _ai_hand_box: HBoxContainer
+var _ai_stacks_box: HBoxContainer
+
+var _lead_slot_holder: CenterContainer
+var _follow_slot_holder: CenterContainer
+var _lead_slot_title: Label
+var _follow_slot_title: Label
+var _status_label: Label
+
+var _player_stacks_box: HBoxContainer
+var _player_hand_box: HBoxContainer
+var _player_info_label: Label
+
+var _trump_modal: PanelContainer
+var _round_over_modal: PanelContainer
+var _round_over_title: Label
+var _round_over_body: Label
+var _rules_modal: PanelContainer
+
+var _rng := RandomNumberGenerator.new()
+
+func _ready() -> void:
+	_rng.randomize()
+	_build_table_ui()
+	_start_new_round()
+
+func _build_table_ui() -> void:
+	# Full screen felt background
+	var bg := ColorRect.new()
+	bg.color = Color("#114b36")
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(bg)
+
+	# Subtle inner table border
+	var border_panel := Panel.new()
+	border_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
+	border_panel.offset_left = 12
+	border_panel.offset_top = 12
+	border_panel.offset_right = -12
+	border_panel.offset_bottom = -12
+	border_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var border_style := StyleBoxFlat.new()
+	border_style.bg_color = Color(0, 0, 0, 0)
+	border_style.border_color = Color("#1e6b4e")
+	border_style.set_border_width_all(3)
+	border_style.set_corner_radius_all(16)
+	border_panel.add_theme_stylebox_override("panel", border_style)
+	add_child(border_panel)
+
+	var root_vbox := VBoxContainer.new()
+	root_vbox.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root_vbox.offset_left = 24
+	root_vbox.offset_top = 18
+	root_vbox.offset_right = -24
+	root_vbox.offset_bottom = -18
+	root_vbox.add_theme_constant_override("separation", 8)
+	add_child(root_vbox)
+
+	# --- Top HUD Bar ---
+	var hud := HBoxContainer.new()
+	hud.custom_minimum_size = Vector2(0, 44)
+	hud.add_theme_constant_override("separation", 16)
+	root_vbox.add_child(hud)
+
+	_match_label = Label.new()
+	_match_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_match_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_match_label.add_theme_font_size_override("font_size", 16)
+	_match_label.add_theme_color_override("font_color", Color("#ecfdf5"))
+	hud.add_child(_match_label)
+
+	_trump_badge = PanelContainer.new()
+	var badge_style := StyleBoxFlat.new()
+	badge_style.bg_color = Color("#093022")
+	badge_style.border_color = Color("#f59e0b")
+	badge_style.set_border_width_all(2)
+	badge_style.set_corner_radius_all(10)
+	badge_style.content_margin_left = 16
+	badge_style.content_margin_right = 16
+	badge_style.content_margin_top = 4
+	badge_style.content_margin_bottom = 4
+	_trump_badge.add_theme_stylebox_override("panel", badge_style)
+	hud.add_child(_trump_badge)
+
+	_trump_label = Label.new()
+	_trump_label.text = "Trump: Selecting..."
+	_trump_label.add_theme_font_size_override("font_size", 16)
+	_trump_label.add_theme_color_override("font_color", Color("#fef3c7"))
+	_trump_badge.add_child(_trump_label)
+
+	_trick_label = Label.new()
+	_trick_label.text = "Trick 0 / 15"
+	_trick_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_trick_label.add_theme_font_size_override("font_size", 16)
+	_trick_label.add_theme_color_override("font_color", Color("#d1fae5"))
+	hud.add_child(_trick_label)
+
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hud.add_child(spacer)
+
+	var rules_btn := Button.new()
+	rules_btn.text = "Rules"
+	rules_btn.custom_minimum_size = Vector2(80, 34)
+	rules_btn.pressed.connect(func() -> void: _rules_modal.visible = true)
+	hud.add_child(rules_btn)
+
+	var new_match_btn := Button.new()
+	new_match_btn.text = "New Match"
+	new_match_btn.custom_minimum_size = Vector2(105, 34)
+	new_match_btn.pressed.connect(_on_new_match_pressed)
+	hud.add_child(new_match_btn)
+
+	# --- Opponent Zone ---
+	_ai_info_label = Label.new()
+	_ai_info_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_ai_info_label.add_theme_font_size_override("font_size", 14)
+	_ai_info_label.add_theme_color_override("font_color", Color("#a7f3d0"))
+	root_vbox.add_child(_ai_info_label)
+
+	var ai_row := HBoxContainer.new()
+	ai_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	ai_row.add_theme_constant_override("separation", 28)
+	root_vbox.add_child(ai_row)
+
+	_ai_hand_box = HBoxContainer.new()
+	_ai_hand_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	_ai_hand_box.add_theme_constant_override("separation", 6)
+	ai_row.add_child(_ai_hand_box)
+
+	_ai_stacks_box = HBoxContainer.new()
+	_ai_stacks_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	_ai_stacks_box.add_theme_constant_override("separation", 10)
+	ai_row.add_child(_ai_stacks_box)
+
+	for i in range(5):
+		var st := TableStack.new()
+		_ai_stacks_box.add_child(st)
+		ai_stacks.append(st)
+
+	# --- Center Trick Arena ---
+	var arena_center := VBoxContainer.new()
+	arena_center.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	arena_center.alignment = BoxContainer.ALIGNMENT_CENTER
+	arena_center.add_theme_constant_override("separation", 8)
+	root_vbox.add_child(arena_center)
+
+	var slots_hbox := HBoxContainer.new()
+	slots_hbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	slots_hbox.add_theme_constant_override("separation", 36)
+	arena_center.add_child(slots_hbox)
+
+	var lead_col := _create_trick_slot("LEAD")
+	_lead_slot_title = lead_col[0]
+	_lead_slot_holder = lead_col[1]
+	slots_hbox.add_child(lead_col[2])
+
+	var follow_col := _create_trick_slot("FOLLOW")
+	_follow_slot_title = follow_col[0]
+	_follow_slot_holder = follow_col[1]
+	slots_hbox.add_child(follow_col[2])
+
+	_status_label = Label.new()
+	_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_status_label.add_theme_font_size_override("font_size", 17)
+	_status_label.add_theme_color_override("font_color", Color("#fef08a"))
+	arena_center.add_child(_status_label)
+
+	# --- Player Zone ---
+	var player_row := HBoxContainer.new()
+	player_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	player_row.add_theme_constant_override("separation", 28)
+	root_vbox.add_child(player_row)
+
+	_player_stacks_box = HBoxContainer.new()
+	_player_stacks_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	_player_stacks_box.add_theme_constant_override("separation", 10)
+	player_row.add_child(_player_stacks_box)
+
+	for i in range(5):
+		var st := TableStack.new()
+		st.stack_card_clicked.connect(_on_player_stack_clicked)
+		_player_stacks_box.add_child(st)
+		player_stacks.append(st)
+
+	_player_hand_box = HBoxContainer.new()
+	_player_hand_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	_player_hand_box.add_theme_constant_override("separation", 8)
+	player_row.add_child(_player_hand_box)
+
+	_player_info_label = Label.new()
+	_player_info_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_player_info_label.add_theme_font_size_override("font_size", 15)
+	_player_info_label.add_theme_color_override("font_color", Color("#ffffff"))
+	root_vbox.add_child(_player_info_label)
+
+	# --- Overlays ---
+	_build_trump_modal()
+	_build_round_over_modal()
+	_build_rules_modal()
+
+func _create_trick_slot(title_text: String) -> Array:
+	var vbox := VBoxContainer.new()
+	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	vbox.add_theme_constant_override("separation", 4)
+
+	var title := Label.new()
+	title.text = title_text
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 12)
+	title.add_theme_color_override("font_color", Color("#a7f3d0"))
+	vbox.add_child(title)
+
+	var slot_panel := PanelContainer.new()
+	slot_panel.custom_minimum_size = Vector2(96, 130)
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0, 0, 0, 0.18)
+	style.border_color = Color("#34d399")
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(10)
+	slot_panel.add_theme_stylebox_override("panel", style)
+	vbox.add_child(slot_panel)
+
+	var holder := CenterContainer.new()
+	slot_panel.add_child(holder)
+
+	return [title, holder, vbox]
+
+func _build_trump_modal() -> void:
+	_trump_modal = PanelContainer.new()
+	_trump_modal.visible = false
+	_trump_modal.set_anchors_preset(Control.PRESET_CENTER)
+	_trump_modal.offset_left = -240
+	_trump_modal.offset_right = 240
+	_trump_modal.offset_top = -150
+	_trump_modal.offset_bottom = 50
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color("#0f172a")
+	style.border_color = Color("#f59e0b")
+	style.set_border_width_all(3)
+	style.set_corner_radius_all(14)
+	style.content_margin_left = 24
+	style.content_margin_right = 24
+	style.content_margin_top = 20
+	style.content_margin_bottom = 20
+	_trump_modal.add_theme_stylebox_override("panel", style)
+	add_child(_trump_modal)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 14)
+	_trump_modal.add_child(vbox)
+
+	var title := Label.new()
+	title.text = "You are the Caller (Target: > 8 Tricks)\nChoose the Trump Suit"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 18)
+	title.add_theme_color_override("font_color", Color("#fef3c7"))
+	vbox.add_child(title)
+
+	var sub := Label.new()
+	sub.text = "Remember: 7♥ and 7♠ are always the top two trumps!"
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sub.add_theme_font_size_override("font_size", 13)
+	sub.add_theme_color_override("font_color", Color("#cbd5e1"))
+	vbox.add_child(sub)
+
+	var btn_row := HBoxContainer.new()
+	btn_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	btn_row.add_theme_constant_override("separation", 12)
+	vbox.add_child(btn_row)
+
+	for s in [
+		CardData.Suit.SPADES,
+		CardData.Suit.HEARTS,
+		CardData.Suit.DIAMONDS,
+		CardData.Suit.CLUBS,
+	]:
+		var btn := Button.new()
+		btn.text = "%s %s" % [CardData.suit_to_symbol(s), CardData.suit_to_name(s)]
+		btn.custom_minimum_size = Vector2(100, 44)
+		btn.pressed.connect(_on_player_chose_trump.bind(s))
+		btn_row.add_child(btn)
+
+func _build_round_over_modal() -> void:
+	_round_over_modal = PanelContainer.new()
+	_round_over_modal.visible = false
+	_round_over_modal.set_anchors_preset(Control.PRESET_CENTER)
+	_round_over_modal.offset_left = -220
+	_round_over_modal.offset_right = 220
+	_round_over_modal.offset_top = -120
+	_round_over_modal.offset_bottom = 120
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color("#0f172a")
+	style.border_color = Color("#10b981")
+	style.set_border_width_all(3)
+	style.set_corner_radius_all(14)
+	style.content_margin_left = 24
+	style.content_margin_right = 24
+	style.content_margin_top = 20
+	style.content_margin_bottom = 20
+	_round_over_modal.add_theme_stylebox_override("panel", style)
+	add_child(_round_over_modal)
+
+	var vbox := VBoxContainer.new()
+	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	vbox.add_theme_constant_override("separation", 14)
+	_round_over_modal.add_child(vbox)
+
+	_round_over_title = Label.new()
+	_round_over_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_round_over_title.add_theme_font_size_override("font_size", 22)
+	_round_over_title.add_theme_color_override("font_color", Color("#fef08a"))
+	vbox.add_child(_round_over_title)
+
+	_round_over_body = Label.new()
+	_round_over_body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_round_over_body.add_theme_font_size_override("font_size", 15)
+	_round_over_body.add_theme_color_override("font_color", Color("#e2e8f0"))
+	vbox.add_child(_round_over_body)
+
+	var next_btn := Button.new()
+	next_btn.text = "Next Round (Swap Dealer)"
+	next_btn.custom_minimum_size = Vector2(210, 42)
+	next_btn.pressed.connect(_on_next_round_pressed)
+	vbox.add_child(next_btn)
+
+func _build_rules_modal() -> void:
+	_rules_modal = PanelContainer.new()
+	_rules_modal.visible = false
+	_rules_modal.set_anchors_preset(Control.PRESET_CENTER)
+	_rules_modal.offset_left = -310
+	_rules_modal.offset_right = 310
+	_rules_modal.offset_top = -220
+	_rules_modal.offset_bottom = 220
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color("#0f172a")
+	style.border_color = Color("#38bdf8")
+	style.set_border_width_all(2)
+	style.set_corner_radius_all(14)
+	style.content_margin_left = 24
+	style.content_margin_right = 24
+	style.content_margin_top = 20
+	style.content_margin_bottom = 20
+	_rules_modal.add_theme_stylebox_override("panel", style)
+	add_child(_rules_modal)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 12)
+	_rules_modal.add_child(vbox)
+
+	var title := Label.new()
+	title.text = "Saat-Aath (7-8) — Rules"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 20)
+	title.add_theme_color_override("font_color", Color("#bae6fd"))
+	vbox.add_child(title)
+
+	var body := RichTextLabel.new()
+	body.fit_content = true
+	body.custom_minimum_size = Vector2(540, 300)
+	body.text = (
+		"• Deck (30 cards): A, K, Q, J, 10, 9, 8 of all 4 suits, plus 7♥ and 7♠.\n\n" +
+		"• Deal & Trump: 5 cards are dealt to each hand. The Non-Dealer (Caller) chooses the trump suit. Then 5 face-down and 5 face-up table cards are dealt to each player (15 cards total).\n\n" +
+		"• Top Trumps: 7♥ is ALWAYS the highest trump, and 7♠ is ALWAYS the second-highest trump — regardless of which suit is trump! Both 7s count as belonging to the trump suit when following suit.\n\n" +
+		"• Play: Non-Dealer leads first. You may play any card from your hand or face-up table stacks. You must follow the suit led if possible. When a face-up table card is played, the face-down card beneath it flips face-up after the trick.\n\n" +
+		"• Winning: 15 tricks total. Dealer needs > 7 tricks (8+) to win. Non-Dealer needs > 8 tricks (9+) to win. Exactly 7–8 is a tie!"
+	)
+	vbox.add_child(body)
+
+	var close_btn := Button.new()
+	close_btn.text = "Close"
+	close_btn.custom_minimum_size = Vector2(120, 36)
+	close_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	close_btn.pressed.connect(func() -> void: _rules_modal.visible = false)
+	vbox.add_child(close_btn)
+
+# --- Game Flow ---
+
+func _on_new_match_pressed() -> void:
+	round_number = 1
+	player_match_wins = 0
+	ai_match_wins = 0
+	player_is_dealer = false
+	_start_new_round()
+
+func _on_next_round_pressed() -> void:
+	round_number += 1
+	player_is_dealer = not player_is_dealer
+	_start_new_round()
+
+func _start_new_round() -> void:
+	phase = Phase.IDLE
+	trump_chosen = false
+	trick_number = 0
+	player_tricks = 0
+	ai_tricks = 0
+	led_card = null
+	follow_card = null
+	_clear_arena()
+	_round_over_modal.visible = false
+	_trump_modal.visible = false
+
+	deck_remaining = Deck.create_saat_aath_deck()
+	Deck.shuffle_cards(deck_remaining, _rng)
+
+	# Deal initial 5 cards each
+	player_hand.clear()
+	ai_hand.clear()
+	for i in range(5):
+		player_hand.append(deck_remaining.pop_back())
+		ai_hand.append(deck_remaining.pop_back())
+
+	GameRules.sort_hand_cards(player_hand)
+
+	# Clear table stacks until trump is chosen
+	for i in range(5):
+		player_stacks[i].setup_stack(i, null, null, true)
+		ai_stacks[i].setup_stack(i, null, null, false)
+
+	_trump_label.text = "Trump: Choosing..."
+	_update_hud()
+	_refresh_cards_ui()
+
+	if not player_is_dealer:
+		# Player is Non-dealer (Caller)
+		phase = Phase.TRUMP_SELECTION
+		_status_label.text = "Inspect your 5 cards and choose the Trump suit!"
+		_trump_modal.visible = true
+	else:
+		# AI is Non-dealer (Caller)
+		_status_label.text = "Opponent (Caller) is choosing the Trump suit..."
+		await get_tree().create_timer(0.75).timeout
+		if not is_inside_tree():
+			return
+		var ai_trump := AIPlayer.choose_trump(ai_hand)
+		_finalize_trump_and_deal_table(ai_trump)
+
+func _on_player_chose_trump(s: CardData.Suit) -> void:
+	_trump_modal.visible = false
+	_finalize_trump_and_deal_table(s)
+
+func _finalize_trump_and_deal_table(chosen_suit: CardData.Suit) -> void:
+	trump_suit = chosen_suit
+	trump_chosen = true
+	_trump_label.text = "Trump: %s %s  (Top: 7♥ > 7♠)" % [
+		CardData.suit_to_symbol(trump_suit),
+		CardData.suit_to_name(trump_suit),
+	]
+
+	# Deal 5 face-down + 5 face-up cards each
+	for i in range(5):
+		var p_down: CardData = deck_remaining.pop_back()
+		var p_up: CardData = deck_remaining.pop_back()
+		player_stacks[i].setup_stack(i, p_down, p_up, true)
+
+		var a_down: CardData = deck_remaining.pop_back()
+		var a_up: CardData = deck_remaining.pop_back()
+		ai_stacks[i].setup_stack(i, a_down, a_up, false)
+
+	GameRules.sort_hand_cards(player_hand, trump_suit, true)
+
+	trick_number = 1
+	# Non-dealer leads first trick
+	current_lead_owner = "ai" if player_is_dealer else "player"
+	_begin_turn()
+
+func _begin_turn() -> void:
+	_update_hud()
+	var active_turn := current_lead_owner if led_card == null else ("ai" if current_lead_owner == "player" else "player")
+
+	if active_turn == "player":
+		phase = Phase.PLAYER_TURN
+		if led_card == null:
+			_status_label.text = "Trick %d: Your turn to LEAD." % trick_number
+		else:
+			var eff := led_card.get_effective_suit(trump_suit)
+			_status_label.text = "Trick %d: Follow %s (%s) if you can." % [
+				trick_number,
+				CardData.suit_to_symbol(eff),
+				CardData.suit_to_name(eff),
+			]
+		_refresh_cards_ui()
+	else:
+		phase = Phase.AI_TURN
+		_status_label.text = "Trick %d: Opponent is thinking..." % trick_number
+		_refresh_cards_ui()
+		await get_tree().create_timer(0.6).timeout
+		if not is_inside_tree() or phase != Phase.AI_TURN:
+			return
+		_execute_ai_turn()
+
+func _execute_ai_turn() -> void:
+	var ai_avail := _get_ai_available_cards()
+	var ai_table_up: Array[CardData] = []
+	for st in ai_stacks:
+		var c := st.get_active_card()
+		if c != null:
+			ai_table_up.append(c)
+
+	var chosen := AIPlayer.choose_card(ai_avail, led_card, trump_suit, ai_table_up)
+	_remove_ai_card(chosen)
+	_play_card_to_arena(chosen, "ai")
+
+func _on_player_hand_clicked(cv: CardVisual) -> void:
+	if phase != Phase.PLAYER_TURN or cv.card_data == null:
+		return
+	var avail := _get_player_available_cards()
+	if not GameRules.is_card_legal(cv.card_data, avail, led_card, trump_suit):
+		return
+	_remove_player_hand_card(cv.card_data)
+	_play_card_to_arena(cv.card_data, "player")
+
+func _on_player_stack_clicked(card: CardData, stack_index: int) -> void:
+	if phase != Phase.PLAYER_TURN or card == null:
+		return
+	var avail := _get_player_available_cards()
+	if not GameRules.is_card_legal(card, avail, led_card, trump_suit):
+		return
+	player_stacks[stack_index].consume_active_card()
+	_play_card_to_arena(card, "player")
+
+func _play_card_to_arena(card: CardData, who: String) -> void:
+	var cv := CardVisual.new()
+	cv.setup(card, true, trump_suit, true)
+	cv.set_playable(false, true)
+
+	if led_card == null:
+		led_card = card
+		_clear_container(_lead_slot_holder)
+		_lead_slot_holder.add_child(cv)
+		_lead_slot_title.text = "LEAD (%s)" % ("YOU" if who == "player" else "AI")
+		_begin_turn()
+	else:
+		follow_card = card
+		_clear_container(_follow_slot_holder)
+		_follow_slot_holder.add_child(cv)
+		_follow_slot_title.text = "FOLLOW (%s)" % ("YOU" if who == "player" else "AI")
+		_resolve_current_trick()
+
+func _resolve_current_trick() -> void:
+	phase = Phase.TRICK_PAUSE
+	_refresh_cards_ui()
+
+	var winner_idx := GameRules.resolve_trick(led_card, follow_card, trump_suit)
+	var follower_owner := "ai" if current_lead_owner == "player" else "player"
+	var trick_winner := current_lead_owner if winner_idx == 0 else follower_owner
+
+	if trick_winner == "player":
+		player_tricks += 1
+		_status_label.text = "You won Trick %d!" % trick_number
+	else:
+		ai_tricks += 1
+		_status_label.text = "Opponent won Trick %d." % trick_number
+
+	_update_hud()
+	await get_tree().create_timer(1.05).timeout
+	if not is_inside_tree():
+		return
+
+	# Reveal any newly uncovered face-down table cards after both cards are played
+	for st in player_stacks:
+		st.reveal_bottom_if_ready()
+	for st in ai_stacks:
+		st.reveal_bottom_if_ready()
+
+	_clear_arena()
+	led_card = null
+	follow_card = null
+
+	if trick_number >= GameRules.TOTAL_TRICKS:
+		_finish_round()
+	else:
+		trick_number += 1
+		current_lead_owner = trick_winner
+		_begin_turn()
+
+func _finish_round() -> void:
+	phase = Phase.ROUND_OVER
+	_refresh_cards_ui()
+
+	var dealer_tricks := player_tricks if player_is_dealer else ai_tricks
+	var non_dealer_tricks := ai_tricks if player_is_dealer else player_tricks
+	var outcome := GameRules.determine_round_outcome(dealer_tricks, non_dealer_tricks)
+
+	var player_target := GameRules.DEALER_TARGET if player_is_dealer else GameRules.NON_DEALER_TARGET
+	var ai_target := GameRules.NON_DEALER_TARGET if player_is_dealer else GameRules.DEALER_TARGET
+
+	match outcome:
+		GameRules.RoundOutcome.DEALER_WIN:
+			if player_is_dealer:
+				player_match_wins += 1
+				_round_over_title.text = "You Win the Round!"
+			else:
+				ai_match_wins += 1
+				_round_over_title.text = "Opponent Wins the Round!"
+		GameRules.RoundOutcome.NON_DEALER_WIN:
+			if not player_is_dealer:
+				player_match_wins += 1
+				_round_over_title.text = "You Win the Round!"
+			else:
+				ai_match_wins += 1
+				_round_over_title.text = "Opponent Wins the Round!"
+		GameRules.RoundOutcome.TIE:
+			_round_over_title.text = "Tie Round (7–8)!"
+
+	_round_over_body.text = (
+		"You (%s): %d tricks (Target: > %d)\n" +
+		"Opponent (%s): %d tricks (Target: > %d)\n\n" +
+		"Match Score — You: %d  |  Opponent: %d"
+	) % [
+		"Dealer" if player_is_dealer else "Caller",
+		player_tricks,
+		player_target,
+		"Caller" if player_is_dealer else "Dealer",
+		ai_tricks,
+		ai_target,
+		player_match_wins,
+		ai_match_wins,
+	]
+
+	_update_hud()
+	_round_over_modal.visible = true
+
+# --- Helpers ---
+
+func _get_player_available_cards() -> Array[CardData]:
+	var avail: Array[CardData] = []
+	for c in player_hand:
+		avail.append(c)
+	for st in player_stacks:
+		var c := st.get_active_card()
+		if c != null:
+			avail.append(c)
+	return avail
+
+func _get_ai_available_cards() -> Array[CardData]:
+	var avail: Array[CardData] = []
+	for c in ai_hand:
+		avail.append(c)
+	for st in ai_stacks:
+		var c := st.get_active_card()
+		if c != null:
+			avail.append(c)
+	return avail
+
+func _remove_player_hand_card(target: CardData) -> void:
+	for i in range(player_hand.size()):
+		if player_hand[i].equals(target):
+			player_hand.remove_at(i)
+			return
+
+func _remove_ai_card(target: CardData) -> void:
+	for i in range(ai_hand.size()):
+		if ai_hand[i].equals(target):
+			ai_hand.remove_at(i)
+			return
+	for st in ai_stacks:
+		var c := st.get_active_card()
+		if c != null and c.equals(target):
+			st.consume_active_card()
+			return
+
+func _update_hud() -> void:
+	_match_label.text = "Round %d   |   Match: You %d – %d AI" % [
+		round_number, player_match_wins, ai_match_wins
+	]
+	_trick_label.text = "Trick %d / %d" % [trick_number, GameRules.TOTAL_TRICKS]
+
+	var p_role := "Dealer (Target > 7)" if player_is_dealer else "Caller (Target > 8)"
+	var a_role := "Caller (Target > 8)" if player_is_dealer else "Dealer (Target > 7)"
+	_player_info_label.text = "YOU — %s   |   Tricks Won: %d" % [p_role, player_tricks]
+	_ai_info_label.text = "OPPONENT — %s   |   Tricks Won: %d" % [a_role, ai_tricks]
+
+func _refresh_cards_ui() -> void:
+	# Rebuild AI hand (face down)
+	_clear_container(_ai_hand_box)
+	for c in ai_hand:
+		var cv := CardVisual.new()
+		cv.setup(c, false)
+		cv.set_playable(false, false)
+		_ai_hand_box.add_child(cv)
+
+	# Update AI stacks
+	var empty_legal: Array[CardData] = []
+	for st in ai_stacks:
+		st.update_visuals(trump_suit, trump_chosen, false, empty_legal)
+
+	# Compute legal moves for player if it's their turn
+	var is_player_turn := (phase == Phase.PLAYER_TURN)
+	var legal_moves: Array[CardData] = []
+	if is_player_turn:
+		legal_moves = GameRules.get_legal_moves(_get_player_available_cards(), led_card, trump_suit)
+
+	# Rebuild Player hand
+	_clear_container(_player_hand_box)
+	for c in player_hand:
+		var cv := CardVisual.new()
+		cv.setup(c, true, trump_suit, trump_chosen)
+		var legal := false
+		for l in legal_moves:
+			if l.equals(c):
+				legal = true
+				break
+		cv.set_playable(is_player_turn, legal)
+		cv.card_clicked.connect(_on_player_hand_clicked)
+		_player_hand_box.add_child(cv)
+
+	# Update Player stacks
+	for st in player_stacks:
+		st.update_visuals(trump_suit, trump_chosen, is_player_turn, legal_moves)
+
+func _clear_arena() -> void:
+	_clear_container(_lead_slot_holder)
+	_clear_container(_follow_slot_holder)
+	_lead_slot_title.text = "LEAD"
+	_follow_slot_title.text = "FOLLOW"
+
+func _clear_container(node: Node) -> void:
+	for child in node.get_children():
+		child.queue_free()
