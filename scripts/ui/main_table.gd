@@ -303,7 +303,7 @@ func _build_trump_modal() -> void:
 	vbox.add_child(title)
 
 	var sub := Label.new()
-	sub.text = "Remember: 7♥ and 7♠ are always the top two trumps!"
+	sub.text = "Remember: Heart 7 (#1) and Spade 7 (#2) are always the top two trumps!"
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sub.add_theme_font_size_override("font_size", 13)
 	sub.add_theme_color_override("font_color", Color("#cbd5e1"))
@@ -321,7 +321,7 @@ func _build_trump_modal() -> void:
 		CardData.Suit.CLUBS,
 	]:
 		var btn := Button.new()
-		btn.text = "%s %s" % [CardData.suit_to_symbol(s), CardData.suit_to_name(s)]
+		btn.text = CardData.suit_to_name(s)
 		btn.custom_minimum_size = Vector2(100, 44)
 		btn.pressed.connect(_on_player_chose_trump.bind(s))
 		btn_row.add_child(btn)
@@ -487,10 +487,7 @@ func _on_player_chose_trump(s: CardData.Suit) -> void:
 func _finalize_trump_and_deal_table(chosen_suit: CardData.Suit) -> void:
 	trump_suit = chosen_suit
 	trump_chosen = true
-	_trump_label.text = "Trump: %s %s  (Top: 7♥ > 7♠)" % [
-		CardData.suit_to_symbol(trump_suit),
-		CardData.suit_to_name(trump_suit),
-	]
+	_trump_label.text = "Trump: %s  (Top: 7H > 7S)" % CardData.suit_to_name(trump_suit)
 
 	# Deal 5 face-down + 5 face-up cards each
 	for i in range(5):
@@ -519,9 +516,8 @@ func _begin_turn() -> void:
 			_status_label.text = "Trick %d: Your turn to LEAD." % trick_number
 		else:
 			var eff := led_card.get_effective_suit(trump_suit)
-			_status_label.text = "Trick %d: Follow %s (%s) if you can." % [
+			_status_label.text = "Trick %d: Follow %s if you can." % [
 				trick_number,
-				CardData.suit_to_symbol(eff),
 				CardData.suit_to_name(eff),
 			]
 		_refresh_cards_ui()

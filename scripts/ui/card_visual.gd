@@ -15,10 +15,11 @@ var show_trump_badge: bool = false
 var _hovered: bool = false
 var _panel: Panel
 var _top_left_label: Label
+var _top_left_icon: SuitIcon
 var _bottom_right_label: Label
-var _center_label: Label
+var _bottom_right_icon: SuitIcon
+var _center_icon: SuitIcon
 var _badge_label: Label
-var _back_pattern: ColorRect
 var _back_inner: Panel
 
 func _init() -> void:
@@ -92,7 +93,7 @@ func _build_ui() -> void:
 	_panel.add_child(_back_inner)
 
 	var back_emblem := Label.new()
-	back_emblem.text = "7·8"
+	back_emblem.text = "7-8"
 	back_emblem.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	back_emblem.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	back_emblem.size = _back_inner.size
@@ -103,33 +104,36 @@ func _build_ui() -> void:
 
 	# Card face elements
 	_top_left_label = Label.new()
-	_top_left_label.position = Vector2(7, 4)
-	_top_left_label.size = Vector2(40, 36)
+	_top_left_label.position = Vector2(7, 3)
+	_top_left_label.size = Vector2(28, 20)
 	_top_left_label.add_theme_font_size_override("font_size", 15)
 	_top_left_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_panel.add_child(_top_left_label)
 
+	_top_left_icon = SuitIcon.new(CardData.Suit.SPADES, Vector2(14, 14))
+	_top_left_icon.position = Vector2(7, 24)
+	_panel.add_child(_top_left_icon)
+
+	_bottom_right_icon = SuitIcon.new(CardData.Suit.SPADES, Vector2(14, 14))
+	_bottom_right_icon.position = Vector2(CARD_SIZE.x - 21, CARD_SIZE.y - 37)
+	_panel.add_child(_bottom_right_icon)
+
 	_bottom_right_label = Label.new()
-	_bottom_right_label.position = Vector2(CARD_SIZE.x - 47, CARD_SIZE.y - 40)
-	_bottom_right_label.size = Vector2(40, 36)
+	_bottom_right_label.position = Vector2(CARD_SIZE.x - 35, CARD_SIZE.y - 23)
+	_bottom_right_label.size = Vector2(28, 20)
 	_bottom_right_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_bottom_right_label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
 	_bottom_right_label.add_theme_font_size_override("font_size", 15)
 	_bottom_right_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_panel.add_child(_bottom_right_label)
 
-	_center_label = Label.new()
-	_center_label.position = Vector2(0, 26)
-	_center_label.size = Vector2(CARD_SIZE.x, 68)
-	_center_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_center_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_center_label.add_theme_font_size_override("font_size", 36)
-	_center_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_panel.add_child(_center_label)
+	_center_icon = SuitIcon.new(CardData.Suit.SPADES, Vector2(38, 38))
+	_center_icon.position = Vector2((CARD_SIZE.x - 38.0) * 0.5, (CARD_SIZE.y - 38.0) * 0.5)
+	_panel.add_child(_center_icon)
 
 	_badge_label = Label.new()
-	_badge_label.position = Vector2(CARD_SIZE.x - 30, 5)
-	_badge_label.size = Vector2(24, 18)
+	_badge_label.position = Vector2(CARD_SIZE.x - 34, 4)
+	_badge_label.size = Vector2(28, 18)
 	_badge_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_badge_label.add_theme_font_size_override("font_size", 11)
 	_badge_label.add_theme_color_override("font_color", Color("#b45309"))
@@ -153,16 +157,20 @@ func _refresh() -> void:
 		_panel.add_theme_stylebox_override("panel", style)
 		_back_inner.visible = true
 		_top_left_label.visible = false
+		_top_left_icon.visible = false
 		_bottom_right_label.visible = false
-		_center_label.visible = false
+		_bottom_right_icon.visible = false
+		_center_icon.visible = false
 		_badge_label.visible = false
 		modulate = Color(1, 1, 1, 1)
 		return
 
 	_back_inner.visible = false
 	_top_left_label.visible = true
+	_top_left_icon.visible = true
 	_bottom_right_label.visible = true
-	_center_label.visible = true
+	_bottom_right_icon.visible = true
+	_center_icon.visible = true
 
 	var is_tr := show_trump_badge and card_data.is_trump(trump_suit)
 	var is_top := card_data.is_top_trump()
@@ -191,20 +199,20 @@ func _refresh() -> void:
 
 	var col := Color("#dc2626") if card_data.is_red() else Color("#0f172a")
 	var rank_str := card_data.get_rank_label()
-	var suit_str := card_data.get_suit_symbol()
 
-	_top_left_label.text = "%s\n%s" % [rank_str, suit_str]
+	_top_left_label.text = rank_str
 	_top_left_label.add_theme_color_override("font_color", col)
+	_top_left_icon.set_suit(card_data.suit)
 
-	_bottom_right_label.text = "%s\n%s" % [suit_str, rank_str]
+	_bottom_right_label.text = rank_str
 	_bottom_right_label.add_theme_color_override("font_color", col)
+	_bottom_right_icon.set_suit(card_data.suit)
 
-	_center_label.text = suit_str
-	_center_label.add_theme_color_override("font_color", col)
+	_center_icon.set_suit(card_data.suit)
 
 	if is_top:
 		_badge_label.visible = true
-		_badge_label.text = "★" if card_data.suit == CardData.Suit.HEARTS else "☆"
+		_badge_label.text = "#1" if card_data.suit == CardData.Suit.HEARTS else "#2"
 	elif is_tr:
 		_badge_label.visible = true
 		_badge_label.text = "T"
