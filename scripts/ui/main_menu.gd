@@ -1,17 +1,36 @@
 class_name MainMenu
 extends Control
 
+const NetworkMgr := preload("res://scripts/core/network_manager.gd")
+
 var _fan_cards: Array[CardVisual] = []
 var _fan_base_pos: Array[Vector2] = []
 var _fan_base_rot: Array[float] = []
 var _time_elapsed: float = 0.0
 
 var _rules_modal: PanelContainer
+var _lobby_modal: PanelContainer
 var _web_quit_note: Label
+
+var _host_port_input: LineEdit
+var _host_pass_input: LineEdit
+var _host_public_input: LineEdit
+var _host_invite_output: LineEdit
+var _host_status_label: Label
+var _host_start_btn: Button
+var _host_stop_btn: Button
+
+var _join_link_input: LineEdit
+var _join_pass_input: LineEdit
+var _join_status_label: Label
+
+func _net() -> Node:
+	return get_node_or_null("/root/NetworkManager")
 
 func _ready() -> void:
 	_build_menu_ui()
 	_spawn_ambient_particles()
+	_connect_network_signals()
 
 func _process(delta: float) -> void:
 	_time_elapsed += delta
@@ -155,6 +174,10 @@ func _build_menu_ui() -> void:
 	new_game_btn.pressed.connect(_on_new_game_pressed)
 	btn_box.add_child(new_game_btn)
 
+	var online_btn := _create_menu_button("2 Player (Online)", Color("#1d4ed8"), Color("#60a5fa"), Color("#eff6ff"))
+	online_btn.pressed.connect(_on_online_pressed)
+	btn_box.add_child(online_btn)
+
 	var how_to_btn := _create_menu_button("How to Play?", Color("#065f46"), Color("#34d399"), Color("#ecfdf5"))
 	how_to_btn.pressed.connect(func() -> void: _rules_modal.visible = true)
 	btn_box.add_child(how_to_btn)
@@ -172,6 +195,7 @@ func _build_menu_ui() -> void:
 	center_vbox.add_child(_web_quit_note)
 
 	_build_rules_modal()
+	_build_lobby_modal()
 
 func _create_menu_button(label_text: String, bg_col: Color, border_col: Color, text_col: Color) -> Button:
 	var btn := Button.new()
@@ -284,10 +308,266 @@ func _build_rules_modal() -> void:
 	vbox.add_child(close_btn)
 
 func _on_new_game_pressed() -> void:
+	var net := _net()
+	if net != null:
+		net.leave_game()
 	get_tree().change_scene_to_file("res://scenes/main_table.tscn")
+
+func _on_online_pressed() -> void:
+	_lobby_modal.visible = true
 
 func _on_quit_pressed() -> void:
 	if OS.has_feature("web"):
 		_web_quit_note.visible = true
 	else:
 		get_tree().quit()
+
+func _connect_network_signals() -> void:
+	var net := _net()
+	if net != null:
+		net.lobby_status_changed.connect(_on_lobby_status_changed)
+		net.connection_failed_msg.connect(_on_connection_failed_msg)
+		net.match_ready.connect(_on_match_ready)
+
+	var url_join := NetworkMgr.get_url_join_param()
+	if not url_join.is_empty() and _join_link_input != null:
+		_join_link_input.text = url_join
+		_lobby_modal.visible = true
+
+func _build_lobby_modal() -> void:
+	_lobby_modal = PanelContainer.new()
+	_lobby_modal.visible = false
+	_lobby_modal.set_anchors_preset(Control.PRESET_CENTER)
+	_lobby_modal.offset_left = -310
+	_lobby_modal.offset_right = 310
+	_lobby_modal.offset_top = -240
+	_lobby_modal.offset_bottom = 240
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color("#0f172a")
+	style.border_color = Color("#60a5fa")
+	style.set_border_width_all(3)
+	style.set_corner_radius_all(14)
+	style.content_margin_left = 24
+	style.content_margin_right = 24
+	style.content_margin_top = 18
+	style.content_margin_bottom = 18
+	_lobby_modal.add_theme_stylebox_override("panel", style)
+	add_child(_lobby_modal)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 10)
+	_lobby_modal.add_child(vbox)
+
+	var title := Label.new()
+	title.text = "2 Player Online (Anonymous Host & Join)"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 20)
+	title.add_theme_color_override("font_color", Color("#bfdbfe"))
+	vbox.add_child(title)
+
+	var tabs := TabContainer.new()
+	tabs.custom_minimum_size = Vector2(560, 340)
+	vbox.add_child(tabs)
+
+	# --- Tab 1: Join Game (Put first if opened on Web, or Host first) ---
+	var join_tab := VBoxContainer.new()
+	join_tab.name = "Join Game"
+	join_tab.add_theme_constant_override("separation", 10)
+	tabs.add_child(join_tab)
+
+	var join_info := Label.new()
+	join_info.text = "Paste the host's Invite Link (or ws:// / wss:// address) and enter the room password:"
+	join_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	join_info.add_theme_font_size_override("font_size", 13)
+	join_info.add_theme_color_override("font_color", Color("#cbd5e1"))
+	join_tab.add_child(join_info)
+
+	var link_lbl := Label.new()
+	link_lbl.text = "Invite Link or Host Address:"
+	join_tab.add_child(link_lbl)
+
+	_join_link_input = LineEdit.new()
+	_join_link_input.placeholder_text = "e.g. wss://your-host.trycloudflare.com or 127.0.0.1:8910"
+	join_tab.add_child(_join_link_input)
+
+	var jpass_lbl := Label.new()
+	jpass_lbl.text = "Room Password:"
+	join_tab.add_child(jpass_lbl)
+
+	_join_pass_input = LineEdit.new()
+	_join_pass_input.placeholder_text = "Enter room password"
+	join_tab.add_child(_join_pass_input)
+
+	var join_btn := Button.new()
+	join_btn.text = "Connect & Join"
+	join_btn.custom_minimum_size = Vector2(180, 40)
+	join_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	join_btn.pressed.connect(_on_join_submit)
+	join_tab.add_child(join_btn)
+
+	_join_status_label = Label.new()
+	_join_status_label.text = ""
+	_join_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_join_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_join_status_label.add_theme_color_override("font_color", Color("#fde047"))
+	join_tab.add_child(_join_status_label)
+
+	# --- Tab 2: Host Game ---
+	var host_tab := VBoxContainer.new()
+	host_tab.name = "Host Game"
+	host_tab.add_theme_constant_override("separation", 8)
+	tabs.add_child(host_tab)
+
+	var host_info := Label.new()
+	host_info.text = "Start a WebSocket server (Desktop). Share the Invite Link & Password with your opponent."
+	host_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	host_info.add_theme_font_size_override("font_size", 13)
+	host_info.add_theme_color_override("font_color", Color("#cbd5e1"))
+	host_tab.add_child(host_info)
+
+	var row1 := HBoxContainer.new()
+	row1.add_theme_constant_override("separation", 10)
+	host_tab.add_child(row1)
+
+	var port_lbl := Label.new()
+	port_lbl.text = "Port:"
+	row1.add_child(port_lbl)
+
+	_host_port_input = LineEdit.new()
+	_host_port_input.text = str(NetworkMgr.DEFAULT_PORT)
+	_host_port_input.custom_minimum_size = Vector2(90, 0)
+	row1.add_child(_host_port_input)
+
+	var hpass_lbl := Label.new()
+	hpass_lbl.text = "Password:"
+	row1.add_child(hpass_lbl)
+
+	_host_pass_input = LineEdit.new()
+	_host_pass_input.text = _generate_room_code()
+	_host_pass_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row1.add_child(_host_pass_input)
+
+	var pub_lbl := Label.new()
+	pub_lbl.text = "Public Address / Tunnel URL (optional, for internet link):"
+	host_tab.add_child(pub_lbl)
+
+	_host_public_input = LineEdit.new()
+	_host_public_input.placeholder_text = "e.g. wss://my-tunnel.trycloudflare.com or your-ip:8910"
+	_host_public_input.text_changed.connect(func(_t: String) -> void: _update_invite_link_preview())
+	host_tab.add_child(_host_public_input)
+
+	var host_btns := HBoxContainer.new()
+	host_btns.alignment = BoxContainer.ALIGNMENT_CENTER
+	host_btns.add_theme_constant_override("separation", 12)
+	host_tab.add_child(host_btns)
+
+	_host_start_btn = Button.new()
+	_host_start_btn.text = "Start Hosting"
+	_host_start_btn.custom_minimum_size = Vector2(150, 38)
+	_host_start_btn.pressed.connect(_on_host_start_pressed)
+	host_btns.add_child(_host_start_btn)
+
+	_host_stop_btn = Button.new()
+	_host_stop_btn.text = "Stop Hosting"
+	_host_stop_btn.custom_minimum_size = Vector2(140, 38)
+	_host_stop_btn.visible = false
+	_host_stop_btn.pressed.connect(_on_host_stop_pressed)
+	host_btns.add_child(_host_stop_btn)
+
+	var inv_row := HBoxContainer.new()
+	inv_row.add_theme_constant_override("separation", 8)
+	host_tab.add_child(inv_row)
+
+	_host_invite_output = LineEdit.new()
+	_host_invite_output.editable = false
+	_host_invite_output.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	inv_row.add_child(_host_invite_output)
+
+	var copy_btn := Button.new()
+	copy_btn.text = "Copy Link"
+	copy_btn.pressed.connect(func() -> void:
+		DisplayServer.clipboard_set(_host_invite_output.text)
+		_host_status_label.text = "Invite link copied to clipboard!"
+	)
+	inv_row.add_child(copy_btn)
+
+	_host_status_label = Label.new()
+	_host_status_label.text = ""
+	_host_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_host_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_host_status_label.add_theme_color_override("font_color", Color("#6ee7b7"))
+	host_tab.add_child(_host_status_label)
+
+	_update_invite_link_preview()
+
+	var close_btn := Button.new()
+	close_btn.text = "Cancel / Back"
+	close_btn.custom_minimum_size = Vector2(140, 34)
+	close_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	close_btn.pressed.connect(func() -> void:
+		var net := _net()
+		if net != null:
+			net.leave_game()
+		_host_start_btn.visible = true
+		_host_stop_btn.visible = false
+		_lobby_modal.visible = false
+	)
+	vbox.add_child(close_btn)
+
+func _generate_room_code() -> String:
+	var chars := "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+	var code := ""
+	for i in range(6):
+		code += chars[randi() % chars.length()]
+	return code
+
+func _update_invite_link_preview() -> void:
+	if _host_invite_output == null:
+		return
+	var port := int(_host_port_input.text) if _host_port_input.text.is_valid_int() else NetworkMgr.DEFAULT_PORT
+	_host_invite_output.text = NetworkMgr.build_invite_link(_host_public_input.text, port)
+
+func _on_host_start_pressed() -> void:
+	var port := int(_host_port_input.text) if _host_port_input.text.is_valid_int() else NetworkMgr.DEFAULT_PORT
+	var pass_str := _host_pass_input.text.strip_edges()
+	if pass_str.is_empty():
+		_host_status_label.text = "Please enter a room password."
+		return
+	_update_invite_link_preview()
+	var net := _net()
+	if net == null:
+		return
+	var err: int = net.host_game(port, pass_str)
+	if err == OK:
+		_host_start_btn.visible = false
+		_host_stop_btn.visible = true
+
+func _on_host_stop_pressed() -> void:
+	var net := _net()
+	if net != null:
+		net.leave_game()
+	_host_start_btn.visible = true
+	_host_stop_btn.visible = false
+	_host_status_label.text = "Server stopped."
+
+func _on_join_submit() -> void:
+	var link := _join_link_input.text.strip_edges()
+	var pass_str := _join_pass_input.text.strip_edges()
+	var net := _net()
+	if net != null:
+		net.join_game(link, pass_str)
+
+func _on_lobby_status_changed(text: String) -> void:
+	if _host_status_label != null:
+		_host_status_label.text = text
+	if _join_status_label != null:
+		_join_status_label.text = text
+
+func _on_connection_failed_msg(reason: String) -> void:
+	if _host_status_label != null:
+		_host_status_label.text = reason
+	if _join_status_label != null:
+		_join_status_label.text = reason
+
+func _on_match_ready() -> void:
+	get_tree().change_scene_to_file("res://scenes/main_table.tscn")

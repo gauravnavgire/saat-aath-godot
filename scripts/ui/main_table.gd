@@ -61,13 +61,37 @@ var _round_over_modal: PanelContainer
 var _round_over_title: Label
 var _round_over_body: Label
 var _rules_modal: PanelContainer
+var _disconnect_modal: PanelContainer
+var _next_round_btn: Button
 
 var _rng := RandomNumberGenerator.new()
+
+func _net() -> Node:
+	return get_node_or_null("/root/NetworkManager")
+
+func _is_mp() -> bool:
+	var net := _net()
+	return net != null and net.is_multiplayer
+
+func _is_host() -> bool:
+	var net := _net()
+	return net != null and net.is_host
+
+func _remote_peer_id() -> int:
+	var net := _net()
+	return net.remote_peer_id if net != null else 0
 
 func _ready() -> void:
 	_rng.randomize()
 	_build_table_ui()
-	_start_new_round()
+	if _is_mp():
+		_net().player_left.connect(_on_remote_player_left)
+		if _is_host():
+			_start_new_round()
+		else:
+			_status_label.text = "Connected! Waiting for host to deal..."
+	else:
+		_start_new_round()
 
 func _build_table_ui() -> void:
 	# Full screen felt background
@@ -153,13 +177,14 @@ func _build_table_ui() -> void:
 	var new_match_btn := Button.new()
 	new_match_btn.text = "New Match"
 	new_match_btn.custom_minimum_size = Vector2(105, 34)
+	new_match_btn.visible = not _is_mp()
 	new_match_btn.pressed.connect(_on_new_match_pressed)
 	hud.add_child(new_match_btn)
 
 	var menu_btn := Button.new()
-	menu_btn.text = "Menu"
+	menu_btn.text = "Leave" if _is_mp() else "Menu"
 	menu_btn.custom_minimum_size = Vector2(76, 34)
-	menu_btn.pressed.connect(func() -> void: get_tree().change_scene_to_file("res://scenes/main_menu.tscn"))
+	menu_btn.pressed.connect(_on_return_to_menu_pressed)
 	hud.add_child(menu_btn)
 
 	# --- Opponent Zone ---
@@ -369,17 +394,19 @@ func _build_round_over_modal() -> void:
 	_round_over_body.add_theme_color_override("font_color", Color("#e2e8f0"))
 	vbox.add_child(_round_over_body)
 
-	var next_btn := Button.new()
-	next_btn.text = "Next Round (Swap Dealer)"
-	next_btn.custom_minimum_size = Vector2(210, 42)
-	next_btn.pressed.connect(_on_next_round_pressed)
-	vbox.add_child(next_btn)
+	_next_round_btn = Button.new()
+	_next_round_btn.text = "Next Round (Swap Dealer)"
+	_next_round_btn.custom_minimum_size = Vector2(210, 42)
+	_next_round_btn.pressed.connect(_on_next_round_pressed)
+	vbox.add_child(_next_round_btn)
 
 	var menu_over_btn := Button.new()
 	menu_over_btn.text = "Main Menu"
 	menu_over_btn.custom_minimum_size = Vector2(140, 34)
-	menu_over_btn.pressed.connect(func() -> void: get_tree().change_scene_to_file("res://scenes/main_menu.tscn"))
+	menu_over_btn.pressed.connect(_on_return_to_menu_pressed)
 	vbox.add_child(menu_over_btn)
+
+	_build_disconnect_modal()
 
 func _build_rules_modal() -> void:
 	_rules_modal = PanelContainer.new()
@@ -441,6 +468,16 @@ func _on_new_match_pressed() -> void:
 	_start_new_round()
 
 func _on_next_round_pressed() -> void:
+	if _is_mp():
+		if _is_host():
+			round_number += 1
+			player_is_dealer = not player_is_dealer
+			_start_new_round()
+		else:
+			_next_round_btn.disabled = true
+			_next_round_btn.text = "Waiting for Host..."
+			_rpc_request_next_round.rpc_id(1)
+		return
 	round_number += 1
 	player_is_dealer = not player_is_dealer
 	_start_new_round()
@@ -456,6 +493,9 @@ func _start_new_round() -> void:
 	_clear_arena()
 	_round_over_modal.visible = false
 	_trump_modal.visible = false
+	if _next_round_btn != null:
+		_next_round_btn.disabled = false
+		_next_round_btn.text = "Next Round (Swap Dealer)"
 
 	deck_remaining = Deck.create_saat_aath_deck()
 	Deck.shuffle_cards(deck_remaining, _rng)
@@ -478,22 +518,39 @@ func _start_new_round() -> void:
 	_update_hud()
 	_refresh_cards_ui()
 
+	if _is_mp() and _is_host():
+		_rpc_sync_initial_deal.rpc_id(
+			_remote_peer_id(),
+			_serialize_cards(ai_hand),
+			not player_is_dealer,
+			round_number,
+			player_match_wins,
+			ai_match_wins
+		)
+
 	if not player_is_dealer:
-		# Player is Non-dealer (Caller)
+		# Local player is Non-dealer (Caller)
 		phase = Phase.TRUMP_SELECTION
 		_status_label.text = "Inspect your 5 cards and choose the Trump suit!"
 		_trump_modal.visible = true
 	else:
-		# AI is Non-dealer (Caller)
-		_status_label.text = "Opponent (Caller) is choosing the Trump suit..."
-		await get_tree().create_timer(0.75).timeout
-		if not is_inside_tree():
-			return
-		var ai_trump := AIPlayer.choose_trump(ai_hand)
-		_finalize_trump_and_deal_table(ai_trump)
+		if _is_mp():
+			_status_label.text = "Waiting for opponent (Caller) to choose the Trump suit..."
+		else:
+			# AI is Non-dealer (Caller)
+			_status_label.text = "Opponent (Caller) is choosing the Trump suit..."
+			await get_tree().create_timer(0.75).timeout
+			if not is_inside_tree():
+				return
+			var ai_trump := AIPlayer.choose_trump(ai_hand)
+			_finalize_trump_and_deal_table(ai_trump)
 
 func _on_player_chose_trump(s: CardData.Suit) -> void:
 	_trump_modal.visible = false
+	if _is_mp() and not _is_host():
+		_status_label.text = "Trump selected! Dealing table cards..."
+		_rpc_submit_trump_to_server.rpc_id(1, int(s))
+		return
 	_finalize_trump_and_deal_table(s)
 
 func _finalize_trump_and_deal_table(chosen_suit: CardData.Suit) -> void:
@@ -501,17 +558,30 @@ func _finalize_trump_and_deal_table(chosen_suit: CardData.Suit) -> void:
 	trump_chosen = true
 	_trump_label.text = "Trump: %s  (Top: 7H > 7S)" % CardData.suit_to_name(trump_suit)
 
+	var p_ups: Array[CardData] = []
+	var a_ups: Array[CardData] = []
+
 	# Deal 5 face-down + 5 face-up cards each
 	for i in range(5):
 		var p_down: CardData = deck_remaining.pop_back()
 		var p_up: CardData = deck_remaining.pop_back()
 		player_stacks[i].setup_stack(i, p_down, p_up, true)
+		p_ups.append(p_up)
 
 		var a_down: CardData = deck_remaining.pop_back()
 		var a_up: CardData = deck_remaining.pop_back()
 		ai_stacks[i].setup_stack(i, a_down, a_up, false)
+		a_ups.append(a_up)
 
 	GameRules.sort_hand_cards(player_hand, trump_suit, true)
+
+	if _is_mp() and _is_host():
+		_rpc_apply_trump_and_table.rpc_id(
+			_remote_peer_id(),
+			int(trump_suit),
+			_serialize_cards(a_ups),
+			_serialize_cards(p_ups)
+		)
 
 	trick_number = 1
 	# Non-dealer leads first trick
@@ -535,12 +605,13 @@ func _begin_turn() -> void:
 		_refresh_cards_ui()
 	else:
 		phase = Phase.AI_TURN
-		_status_label.text = "Trick %d: Opponent is thinking..." % trick_number
+		_status_label.text = "Trick %d: Waiting for opponent..." % trick_number if _is_mp() else "Trick %d: Opponent is thinking..." % trick_number
 		_refresh_cards_ui()
-		await get_tree().create_timer(0.6).timeout
-		if not is_inside_tree() or phase != Phase.AI_TURN:
-			return
-		_execute_ai_turn()
+		if not _is_mp():
+			await get_tree().create_timer(0.6).timeout
+			if not is_inside_tree() or phase != Phase.AI_TURN:
+				return
+			_execute_ai_turn()
 
 func _execute_ai_turn() -> void:
 	var ai_avail := _get_ai_available_cards()
@@ -560,8 +631,16 @@ func _on_player_hand_clicked(cv: CardVisual) -> void:
 	var avail := _get_player_available_cards()
 	if not GameRules.is_card_legal(cv.card_data, avail, led_card, trump_suit):
 		return
-	_remove_player_hand_card(cv.card_data)
-	_play_card_to_arena(cv.card_data, "player")
+	if _is_mp() and not _is_host():
+		phase = Phase.IDLE
+		_refresh_cards_ui()
+		_rpc_request_play_card.rpc_id(1, int(cv.card_data.suit), int(cv.card_data.rank), "hand", -1)
+		return
+	var played := cv.card_data
+	_remove_player_hand_card(played)
+	if _is_mp() and _is_host():
+		_rpc_remote_played_card.rpc_id(_remote_peer_id(), int(played.suit), int(played.rank), "hand", -1)
+	_play_card_to_arena(played, "player")
 
 func _on_player_stack_clicked(card: CardData, stack_index: int) -> void:
 	if phase != Phase.PLAYER_TURN or card == null:
@@ -569,7 +648,14 @@ func _on_player_stack_clicked(card: CardData, stack_index: int) -> void:
 	var avail := _get_player_available_cards()
 	if not GameRules.is_card_legal(card, avail, led_card, trump_suit):
 		return
+	if _is_mp() and not _is_host():
+		phase = Phase.IDLE
+		_refresh_cards_ui()
+		_rpc_request_play_card.rpc_id(1, int(card.suit), int(card.rank), "stack", stack_index)
+		return
 	player_stacks[stack_index].consume_active_card()
+	if _is_mp() and _is_host():
+		_rpc_remote_played_card.rpc_id(_remote_peer_id(), int(card.suit), int(card.rank), "stack", stack_index)
 	_play_card_to_arena(card, "player")
 
 func _play_card_to_arena(card: CardData, who: String) -> void:
@@ -580,19 +666,20 @@ func _play_card_to_arena(card: CardData, who: String) -> void:
 
 	var is_lead := (led_card == null)
 	var was_cut := (not is_lead and not led_card.is_trump(trump_suit) and card.is_trump(trump_suit))
+	var opp_tag := "OPP" if _is_mp() else "AI"
 
 	if is_lead:
 		led_card = card
 		_clear_container(_lead_slot_holder)
 		_lead_slot_holder.add_child(cv)
-		_lead_slot_title.text = "LEAD (%s)" % ("YOU" if who == "player" else "AI")
+		_lead_slot_title.text = "LEAD (%s)" % ("YOU" if who == "player" else opp_tag)
 		_animate_arena_card_slam(cv, _lead_slot_holder, card, false)
 		_begin_turn()
 	else:
 		follow_card = card
 		_clear_container(_follow_slot_holder)
 		_follow_slot_holder.add_child(cv)
-		_follow_slot_title.text = "FOLLOW (%s)" % ("YOU" if who == "player" else "AI")
+		_follow_slot_title.text = "FOLLOW (%s)" % ("YOU" if who == "player" else opp_tag)
 		_animate_arena_card_slam(cv, _follow_slot_holder, card, was_cut)
 		_resolve_current_trick()
 
@@ -650,11 +737,26 @@ func _resolve_current_trick() -> void:
 	if not is_inside_tree():
 		return
 
-	# Reveal any newly uncovered face-down table cards after both cards are played
-	for st in player_stacks:
-		st.reveal_bottom_if_ready()
-	for st in ai_stacks:
-		st.reveal_bottom_if_ready()
+	if _is_mp():
+		if _is_host():
+			var client_reveals := []
+			var host_reveals := []
+			for i in range(5):
+				if ai_stacks[i].has_unrevealed_bottom():
+					ai_stacks[i].reveal_bottom_if_ready()
+					var bc := ai_stacks[i].bottom_card
+					client_reveals.append([i, int(bc.suit), int(bc.rank)])
+				if player_stacks[i].has_unrevealed_bottom():
+					player_stacks[i].reveal_bottom_if_ready()
+					var hc := player_stacks[i].bottom_card
+					host_reveals.append([i, int(hc.suit), int(hc.rank)])
+			_rpc_reveal_bottom_cards.rpc_id(_remote_peer_id(), client_reveals, host_reveals)
+	else:
+		# Reveal any newly uncovered face-down table cards after both cards are played
+		for st in player_stacks:
+			st.reveal_bottom_if_ready()
+		for st in ai_stacks:
+			st.reveal_bottom_if_ready()
 
 	_clear_arena()
 	led_card = null
@@ -825,3 +927,195 @@ func _clear_arena() -> void:
 func _clear_container(node: Node) -> void:
 	for child in node.get_children():
 		child.queue_free()
+
+func _on_return_to_menu_pressed() -> void:
+	var net := _net()
+	if net != null:
+		net.leave_game()
+	get_tree().change_scene_to_file("res://scenes/main_menu.tscn")
+
+func _on_remote_player_left(_peer_id: int) -> void:
+	phase = Phase.IDLE
+	_trump_modal.visible = false
+	_round_over_modal.visible = false
+	if _disconnect_modal != null:
+		_disconnect_modal.visible = true
+
+func _build_disconnect_modal() -> void:
+	_disconnect_modal = PanelContainer.new()
+	_disconnect_modal.visible = false
+	_disconnect_modal.set_anchors_preset(Control.PRESET_CENTER)
+	_disconnect_modal.offset_left = -200
+	_disconnect_modal.offset_right = 200
+	_disconnect_modal.offset_top = -90
+	_disconnect_modal.offset_bottom = 90
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color("#0f172a")
+	style.border_color = Color("#f87171")
+	style.set_border_width_all(3)
+	style.set_corner_radius_all(14)
+	style.content_margin_left = 24
+	style.content_margin_right = 24
+	style.content_margin_top = 20
+	style.content_margin_bottom = 20
+	_disconnect_modal.add_theme_stylebox_override("panel", style)
+	add_child(_disconnect_modal)
+
+	var vbox := VBoxContainer.new()
+	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	vbox.add_theme_constant_override("separation", 14)
+	_disconnect_modal.add_child(vbox)
+
+	var lbl := Label.new()
+	lbl.text = "Opponent Disconnected"
+	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl.add_theme_font_size_override("font_size", 20)
+	lbl.add_theme_color_override("font_color", Color("#fecaca"))
+	vbox.add_child(lbl)
+
+	var btn := Button.new()
+	btn.text = "Return to Main Menu"
+	btn.custom_minimum_size = Vector2(180, 38)
+	btn.pressed.connect(_on_return_to_menu_pressed)
+	vbox.add_child(btn)
+
+# --- Multiplayer RPCs & Serialization ---
+
+func _serialize_cards(cards: Array[CardData]) -> Array:
+	var arr := []
+	for c in cards:
+		arr.append([int(c.suit), int(c.rank)])
+	return arr
+
+func _deserialize_cards(arr: Array) -> Array[CardData]:
+	var res: Array[CardData] = []
+	for item in arr:
+		res.append(CardData.new(int(item[0]) as CardData.Suit, int(item[1]) as CardData.Rank))
+	return res
+
+@rpc("authority", "reliable")
+func _rpc_sync_initial_deal(
+	my_hand_arr: Array,
+	am_i_dealer: bool,
+	p_round: int,
+	opp_wins: int,
+	my_wins: int
+) -> void:
+	phase = Phase.IDLE
+	trump_chosen = false
+	trick_number = 0
+	player_tricks = 0
+	ai_tricks = 0
+	led_card = null
+	follow_card = null
+	_clear_arena()
+	_round_over_modal.visible = false
+	_trump_modal.visible = false
+	if _next_round_btn != null:
+		_next_round_btn.disabled = false
+		_next_round_btn.text = "Next Round (Swap Dealer)"
+
+	round_number = p_round
+	player_is_dealer = am_i_dealer
+	player_match_wins = my_wins
+	ai_match_wins = opp_wins
+
+	player_hand = _deserialize_cards(my_hand_arr)
+	GameRules.sort_hand_cards(player_hand)
+
+	ai_hand.clear()
+	for i in range(5):
+		ai_hand.append(CardData.new(CardData.Suit.SPADES, CardData.Rank.ACE))
+		player_stacks[i].setup_stack(i, null, null, true)
+		ai_stacks[i].setup_stack(i, null, null, false)
+
+	_trump_label.text = "Trump: Choosing..."
+	_update_hud()
+	_refresh_cards_ui()
+
+	if not player_is_dealer:
+		phase = Phase.TRUMP_SELECTION
+		_status_label.text = "Inspect your 5 cards and choose the Trump suit!"
+		_trump_modal.visible = true
+	else:
+		_status_label.text = "Waiting for opponent (Caller) to choose the Trump suit..."
+
+@rpc("any_peer", "reliable")
+func _rpc_submit_trump_to_server(suit_int: int) -> void:
+	if not _is_host() or not player_is_dealer or trump_chosen:
+		return
+	_finalize_trump_and_deal_table(suit_int as CardData.Suit)
+
+@rpc("authority", "reliable")
+func _rpc_apply_trump_and_table(suit_int: int, my_up_arr: Array, opp_up_arr: Array) -> void:
+	trump_suit = suit_int as CardData.Suit
+	trump_chosen = true
+	_trump_label.text = "Trump: %s  (Top: 7H > 7S)" % CardData.suit_to_name(trump_suit)
+
+	var my_ups := _deserialize_cards(my_up_arr)
+	var opp_ups := _deserialize_cards(opp_up_arr)
+	for i in range(5):
+		# Use placeholder hidden bottom cards until revealed by Host
+		player_stacks[i].setup_stack(i, CardData.new(CardData.Suit.SPADES, CardData.Rank.SEVEN), my_ups[i], true)
+		ai_stacks[i].setup_stack(i, CardData.new(CardData.Suit.SPADES, CardData.Rank.SEVEN), opp_ups[i], false)
+
+	GameRules.sort_hand_cards(player_hand, trump_suit, true)
+	trick_number = 1
+	current_lead_owner = "ai" if player_is_dealer else "player"
+	_begin_turn()
+
+@rpc("any_peer", "reliable")
+func _rpc_request_play_card(suit_int: int, rank_int: int, source_type: String, stack_index: int) -> void:
+	if not _is_host() or phase != Phase.AI_TURN:
+		return
+	var card := CardData.new(suit_int as CardData.Suit, rank_int as CardData.Rank)
+	var avail := _get_ai_available_cards()
+	if not GameRules.is_card_legal(card, avail, led_card, trump_suit):
+		return
+	if source_type == "hand":
+		_remove_ai_card(card)
+	elif source_type == "stack" and stack_index >= 0 and stack_index < 5:
+		ai_stacks[stack_index].consume_active_card()
+	else:
+		return
+	_rpc_confirm_client_play.rpc_id(_remote_peer_id(), suit_int, rank_int, source_type, stack_index)
+	_play_card_to_arena(card, "ai")
+
+@rpc("authority", "reliable")
+func _rpc_confirm_client_play(suit_int: int, rank_int: int, source_type: String, stack_index: int) -> void:
+	var card := CardData.new(suit_int as CardData.Suit, rank_int as CardData.Rank)
+	if source_type == "hand":
+		_remove_player_hand_card(card)
+	elif source_type == "stack" and stack_index >= 0 and stack_index < 5:
+		player_stacks[stack_index].consume_active_card()
+	_play_card_to_arena(card, "player")
+
+@rpc("authority", "reliable")
+func _rpc_remote_played_card(suit_int: int, rank_int: int, source_type: String, stack_index: int) -> void:
+	var card := CardData.new(suit_int as CardData.Suit, rank_int as CardData.Rank)
+	if source_type == "hand":
+		if not ai_hand.is_empty():
+			ai_hand.pop_back()
+	elif source_type == "stack" and stack_index >= 0 and stack_index < 5:
+		ai_stacks[stack_index].consume_active_card()
+	_play_card_to_arena(card, "ai")
+
+@rpc("authority", "reliable")
+func _rpc_reveal_bottom_cards(my_reveals: Array, opp_reveals: Array) -> void:
+	for item in my_reveals:
+		var idx := int(item[0])
+		var card := CardData.new(int(item[1]) as CardData.Suit, int(item[2]) as CardData.Rank)
+		player_stacks[idx].bottom_card = card
+		player_stacks[idx].reveal_bottom_if_ready()
+	for item in opp_reveals:
+		var idx := int(item[0])
+		var card := CardData.new(int(item[1]) as CardData.Suit, int(item[2]) as CardData.Rank)
+		ai_stacks[idx].bottom_card = card
+		ai_stacks[idx].reveal_bottom_if_ready()
+
+@rpc("any_peer", "reliable")
+func _rpc_request_next_round() -> void:
+	if _is_host() and phase == Phase.ROUND_OVER:
+		round_number += 1
+		player_is_dealer = not player_is_dealer
+		_start_new_round()

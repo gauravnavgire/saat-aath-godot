@@ -11,6 +11,7 @@ func _init() -> void:
 	_test_quotas_and_tie()
 	_test_full_15_trick_simulation()
 	_test_main_scene_instantiation()
+	_test_network_link_parsing()
 
 	if _failures == 0:
 		print("ALL TESTS PASSED!")
@@ -195,3 +196,10 @@ func _test_main_scene_instantiation() -> void:
 			_assert_true(inst != null, "%s must instantiate cleanly" % scene_path)
 			if inst != null:
 				inst.free()
+
+func _test_network_link_parsing() -> void:
+	const NM := preload("res://scripts/core/network_manager.gd")
+	_assert_eq(NM.parse_join_link("127.0.0.1:8910"), "ws://127.0.0.1:8910", "host:port -> ws://")
+	_assert_eq(NM.parse_join_link("wss://my-tunnel.trycloudflare.com"), "wss://my-tunnel.trycloudflare.com", "wss:// preserved")
+	_assert_eq(NM.parse_join_link("https://gaurav.itch.io/saat-aath?join=wss%3A%2F%2Fabc.trycloudflare.com"), "wss://abc.trycloudflare.com", "extract ?join= param")
+	_assert_eq(NM.build_invite_link("wss://abc.trycloudflare.com", 8910), "wss://abc.trycloudflare.com", "build_invite_link preserves wss://")
