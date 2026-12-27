@@ -187,10 +187,11 @@ func _sim_reveal(up: Array[CardData], down: Array[CardData]) -> void:
 			down[i] = null
 
 func _test_main_scene_instantiation() -> void:
-	var packed := ResourceLoader.load("res://scenes/main_table.tscn") as PackedScene
-	_assert_true(packed != null, "main_table.tscn must load cleanly")
-	if packed != null:
-		var inst := packed.instantiate()
-		_assert_true(inst != null, "main_table.tscn must instantiate cleanly")
-		if inst != null:
-			inst.free()
+	for scene_path in ["res://scenes/main_menu.tscn", "res://scenes/main_table.tscn"]:
+		var packed := ResourceLoader.load(scene_path) as PackedScene
+		_assert_true(packed != null, "%s must load cleanly" % scene_path)
+		if packed != null:
+			var inst := packed.instantiate()
+			_assert_true(inst != null, "%s must instantiate cleanly" % scene_path)
+			if inst != null:
+				inst.free()

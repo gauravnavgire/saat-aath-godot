@@ -67,6 +67,8 @@ func reveal_bottom_if_ready() -> void:
 	if top_card == null and bottom_card != null and not bottom_revealed:
 		bottom_revealed = true
 		_refresh()
+		if _bottom_visual != null:
+			_bottom_visual.play_flip_reveal()
 
 func update_visuals(
 	trump_suit: CardData.Suit,

@@ -64,18 +64,47 @@ func _gui_input(event: InputEvent) -> void:
 
 func _on_mouse_entered() -> void:
 	_hovered = true
-	if interactable and is_legal and face_up:
+	if interactable and is_legal and face_up and _panel != null:
+		z_index = 10
 		var tw := create_tween()
-		tw.tween_property(_panel, "position:y", -10.0, 0.08).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		tw.set_parallel(true)
+		tw.tween_property(_panel, "position:y", -14.0, 0.11).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		tw.tween_property(_panel, "scale", Vector2(1.09, 1.09), 0.11).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		tw.tween_property(_panel, "rotation_degrees", randf_range(-2.6, 2.6), 0.11).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 
 func _on_mouse_exited() -> void:
 	_hovered = false
+	z_index = 0
+	if _panel != null:
+		var tw := create_tween()
+		tw.set_parallel(true)
+		tw.tween_property(_panel, "position:y", 0.0, 0.10).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		tw.tween_property(_panel, "scale", Vector2(1.0, 1.0), 0.10).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		tw.tween_property(_panel, "rotation_degrees", 0.0, 0.10).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+
+func play_pop_in(delay: float = 0.0) -> void:
+	if _panel == null:
+		return
+	_panel.scale = Vector2(0.65, 0.65)
+	_panel.modulate.a = 0.0
 	var tw := create_tween()
-	tw.tween_property(_panel, "position:y", 0.0, 0.08).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	if delay > 0.0:
+		tw.tween_interval(delay)
+	tw.set_parallel(true)
+	tw.tween_property(_panel, "scale", Vector2(1.0, 1.0), 0.22).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_property(_panel, "modulate:a", 1.0, 0.15)
+
+func play_flip_reveal() -> void:
+	if _panel == null:
+		return
+	_panel.scale = Vector2(0.05, 1.08)
+	var tw := create_tween()
+	tw.tween_property(_panel, "scale", Vector2(1.0, 1.0), 0.22).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 func _build_ui() -> void:
 	_panel = Panel.new()
 	_panel.size = CARD_SIZE
+	_panel.pivot_offset = CARD_SIZE * 0.5
 	_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_panel)
 

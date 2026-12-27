@@ -156,6 +156,12 @@ func _build_table_ui() -> void:
 	new_match_btn.pressed.connect(_on_new_match_pressed)
 	hud.add_child(new_match_btn)
 
+	var menu_btn := Button.new()
+	menu_btn.text = "Menu"
+	menu_btn.custom_minimum_size = Vector2(76, 34)
+	menu_btn.pressed.connect(func() -> void: get_tree().change_scene_to_file("res://scenes/main_menu.tscn"))
+	hud.add_child(menu_btn)
+
 	# --- Opponent Zone ---
 	_ai_info_label = Label.new()
 	_ai_info_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -369,6 +375,12 @@ func _build_round_over_modal() -> void:
 	next_btn.pressed.connect(_on_next_round_pressed)
 	vbox.add_child(next_btn)
 
+	var menu_over_btn := Button.new()
+	menu_over_btn.text = "Main Menu"
+	menu_over_btn.custom_minimum_size = Vector2(140, 34)
+	menu_over_btn.pressed.connect(func() -> void: get_tree().change_scene_to_file("res://scenes/main_menu.tscn"))
+	vbox.add_child(menu_over_btn)
+
 func _build_rules_modal() -> void:
 	_rules_modal = PanelContainer.new()
 	_rules_modal.visible = false
@@ -564,19 +576,51 @@ func _play_card_to_arena(card: CardData, who: String) -> void:
 	var cv := CardVisual.new()
 	cv.setup(card, true, trump_suit, true)
 	cv.set_playable(false, true)
+	cv.pivot_offset = CardVisual.CARD_SIZE * 0.5
 
-	if led_card == null:
+	var is_lead := (led_card == null)
+	var was_cut := (not is_lead and not led_card.is_trump(trump_suit) and card.is_trump(trump_suit))
+
+	if is_lead:
 		led_card = card
 		_clear_container(_lead_slot_holder)
 		_lead_slot_holder.add_child(cv)
 		_lead_slot_title.text = "LEAD (%s)" % ("YOU" if who == "player" else "AI")
+		_animate_arena_card_slam(cv, _lead_slot_holder, card, false)
 		_begin_turn()
 	else:
 		follow_card = card
 		_clear_container(_follow_slot_holder)
 		_follow_slot_holder.add_child(cv)
 		_follow_slot_title.text = "FOLLOW (%s)" % ("YOU" if who == "player" else "AI")
+		_animate_arena_card_slam(cv, _follow_slot_holder, card, was_cut)
 		_resolve_current_trick()
+
+func _animate_arena_card_slam(cv: CardVisual, holder: Control, card: CardData, is_cut: bool) -> void:
+	cv.scale = Vector2(1.32, 1.32)
+	cv.rotation_degrees = randf_range(-5.5, 5.5)
+	var tw := create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(cv, "scale", Vector2(1.0, 1.0), 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_property(cv, "rotation_degrees", randf_range(-1.5, 1.5), 0.18).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+
+	var center := holder.global_position + holder.size * 0.5
+	if card.is_top_trump():
+		FXManager.spawn_burst(self, center, Color("#fbbf24"), Color("#fef08a"), 28, 260.0, 0.7)
+		FXManager.spawn_callout(self, center - Vector2(0, 35), "TOP TRUMP!", Color("#fde047"), 22)
+		_shake_table(5.0)
+	elif is_cut:
+		FXManager.spawn_burst(self, center, Color("#f97316"), Color("#fde047"), 22, 220.0, 0.6)
+		FXManager.spawn_callout(self, center - Vector2(0, 35), "CUT!", Color("#fb923c"), 22)
+		_shake_table(3.5)
+
+func _shake_table(intensity: float = 4.0) -> void:
+	var orig := position
+	var tw := create_tween()
+	tw.tween_property(self, "position", orig + Vector2(intensity, -intensity * 0.6), 0.04)
+	tw.tween_property(self, "position", orig + Vector2(-intensity * 0.8, intensity * 0.7), 0.04)
+	tw.tween_property(self, "position", orig + Vector2(intensity * 0.4, intensity * 0.3), 0.04)
+	tw.tween_property(self, "position", orig, 0.04)
 
 func _resolve_current_trick() -> void:
 	phase = Phase.TRICK_PAUSE
@@ -586,12 +630,20 @@ func _resolve_current_trick() -> void:
 	var follower_owner := "ai" if current_lead_owner == "player" else "player"
 	var trick_winner := current_lead_owner if winner_idx == 0 else follower_owner
 
+	var win_holder := _lead_slot_holder if winner_idx == 0 else _follow_slot_holder
+	var win_pos := win_holder.global_position + win_holder.size * 0.5
+
 	if trick_winner == "player":
 		player_tricks += 1
 		_status_label.text = "You won Trick %d!" % trick_number
+		FXManager.spawn_burst(self, win_pos, Color("#34d399"), Color("#fde047"), 26, 240.0, 0.65)
+		FXManager.spawn_callout(self, win_pos - Vector2(0, 25), "+1 TRICK!", Color("#6ee7b7"), 24)
+		_pulse_control(_player_info_label)
 	else:
 		ai_tricks += 1
 		_status_label.text = "Opponent won Trick %d." % trick_number
+		FXManager.spawn_burst(self, win_pos, Color("#f87171"), Color("#fca5a5"), 18, 190.0, 0.55)
+		_pulse_control(_ai_info_label)
 
 	_update_hud()
 	await get_tree().create_timer(1.05).timeout
@@ -615,6 +667,14 @@ func _resolve_current_trick() -> void:
 		current_lead_owner = trick_winner
 		_begin_turn()
 
+func _pulse_control(ctrl: Control) -> void:
+	if ctrl == null:
+		return
+	ctrl.pivot_offset = ctrl.size * 0.5
+	var tw := create_tween()
+	tw.tween_property(ctrl, "scale", Vector2(1.12, 1.12), 0.12).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_property(ctrl, "scale", Vector2(1.0, 1.0), 0.14)
+
 func _finish_round() -> void:
 	phase = Phase.ROUND_OVER
 	_refresh_cards_ui()
@@ -625,11 +685,13 @@ func _finish_round() -> void:
 
 	var player_target := GameRules.DEALER_TARGET if player_is_dealer else GameRules.NON_DEALER_TARGET
 	var ai_target := GameRules.NON_DEALER_TARGET if player_is_dealer else GameRules.DEALER_TARGET
+	var player_won_round := false
 
 	match outcome:
 		GameRules.RoundOutcome.DEALER_WIN:
 			if player_is_dealer:
 				player_match_wins += 1
+				player_won_round = true
 				_round_over_title.text = "You Win the Round!"
 			else:
 				ai_match_wins += 1
@@ -637,12 +699,16 @@ func _finish_round() -> void:
 		GameRules.RoundOutcome.NON_DEALER_WIN:
 			if not player_is_dealer:
 				player_match_wins += 1
+				player_won_round = true
 				_round_over_title.text = "You Win the Round!"
 			else:
 				ai_match_wins += 1
 				_round_over_title.text = "Opponent Wins the Round!"
 		GameRules.RoundOutcome.TIE:
 			_round_over_title.text = "Tie Round (7–8)!"
+
+	if player_won_round:
+		FXManager.spawn_confetti(self, size * 0.5)
 
 	_round_over_body.text = (
 		"You (%s): %d tricks (Target: > %d)\n" +
