@@ -87,10 +87,14 @@ jobs:
           /tmp/godot_ci/godot4 --headless --path . --export-release "Web" build/web/index.html
 
       - name: Publish to itch.io via butler
-        if: ${{ vars.ITCHIO_TARGET != '' }}
         env:
           BUTLER_API_KEY: ${{ secrets.ITCHIO_API_KEY }}
+          ITCHIO_TARGET: ${{ vars.ITCHIO_TARGET || secrets.ITCHIO_TARGET }}
         run: |
+          if [ -z "$ITCHIO_TARGET" ]; then
+            echo "ITCHIO_TARGET is not set (add as Repository variable or secret). Skipping itch.io upload."
+            exit 0
+          fi
           if [ -z "$BUTLER_API_KEY" ]; then
             echo "::error::ITCHIO_API_KEY secret is not set."
             exit 1
@@ -98,4 +102,4 @@ jobs:
           curl -sL https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default -o /tmp/butler.zip
           unzip -q -o /tmp/butler.zip -d /tmp/butler
           chmod +x /tmp/butler/butler
-          /tmp/butler/butler push build/web "${{ vars.ITCHIO_TARGET }}:html5"
+          /tmp/butler/butler push build/web "${ITCHIO_TARGET}:html5"
