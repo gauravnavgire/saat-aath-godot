@@ -1,0 +1,101 @@
+name: Deploy Web Build to itch.io
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  build-and-publish:
+    name: Test, Export Web & Publish to itch.io
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache Godot 4.3 and Web export templates
+        id: cache-godot
+        uses: actions/cache@v4
+        with:
+          path: |
+            /tmp/godot_ci
+            ~/.local/share/godot/export_templates/4.3.stable
+          key: godot-4.3-stable-web-templates
+
+      - name: Install Godot 4.3 and Web export templates
+        if: steps.cache-godot.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p /tmp/godot_ci ~/.local/share/godot/export_templates/4.3.stable
+          curl -sL https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip -o /tmp/godot_ci/godot.zip
+          unzip -q -o /tmp/godot_ci/godot.zip -d /tmp/godot_ci
+          mv /tmp/godot_ci/Godot_v4.3-stable_linux.x86_64 /tmp/godot_ci/godot4
+          chmod +x /tmp/godot_ci/godot4
+          rm -f /tmp/godot_ci/godot.zip
+
+          curl -sL https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz -o /tmp/godot_ci/templates.tpz
+          unzip -q -o /tmp/godot_ci/templates.tpz "templates/web*" -d /tmp/godot_ci
+          mv /tmp/godot_ci/templates/* ~/.local/share/godot/export_templates/4.3.stable/
+          rm -rf /tmp/godot_ci/templates /tmp/godot_ci/templates.tpz
+
+      - name: Run headless Godot tests
+        run: |
+          /tmp/godot_ci/godot4 --headless --path . --import --quit
+          /tmp/godot_ci/godot4 --headless --path . --script res://tests/test_rules.gd
+
+      - name: Generate Web export preset
+        run: |
+          cat << 'EOF' > export_presets.cfg
+          [preset.0]
+
+          name="Web"
+          platform="Web"
+          runnable=true
+          advanced_options=false
+          dedicated_server=false
+          custom_features=""
+          export_filter="all_resources"
+          include_filter=""
+          exclude_filter=""
+          export_path="build/web/index.html"
+          encryption_include_filters=""
+          encryption_exclude_filters=""
+          encrypt_pck=false
+          encrypt_directory=false
+
+          [preset.0.options]
+
+          custom_template/debug=""
+          custom_template/release=""
+          variant/extensions_support=false
+          variant/thread_support=false
+          vram_texture_compression/for_desktop=true
+          vram_texture_compression/for_mobile=false
+          html/export_icon=true
+          html/custom_html_shell=""
+          html/head_include=""
+          html/canvas_resize_policy=2
+          html/focus_canvas_on_start=true
+          html/experimental_virtual_keyboard=false
+          progressive_web_app/enabled=false
+          EOF
+
+      - name: Export Godot Web build
+        run: |
+          mkdir -p build/web
+          /tmp/godot_ci/godot4 --headless --path . --export-release "Web" build/web/index.html
+
+      - name: Publish to itch.io via butler
+        if: ${{ vars.ITCHIO_TARGET != '' }}
+        env:
+          BUTLER_API_KEY: ${{ secrets.ITCHIO_API_KEY }}
+        run: |
+          if [ -z "$BUTLER_API_KEY" ]; then
+            echo "::error::ITCHIO_API_KEY secret is not set."
+            exit 1
+          fi
+          curl -sL https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default -o /tmp/butler.zip
+          unzip -q -o /tmp/butler.zip -d /tmp/butler
+          chmod +x /tmp/butler/butler
+          /tmp/butler/butler push build/web "${{ vars.ITCHIO_TARGET }}:html5"

@@ -21,3 +21,11 @@ godot --path .
 ```bash
 godot --headless --path . --script res://tests/test_rules.gd
 ```
+
+## Automated Deployment to itch.io
+This repository includes [.github/workflows/deploy-itchio.yml](.github/workflows/deploy-itchio.yml), which runs the headless tests, exports a single-threaded Godot 4.3 Web build, and pushes it to itch.io via `butler` on every push to `main`.
+
+To enable publishing in your GitHub repository (**Settings → Secrets and variables → Actions**):
+1. **Secret** `ITCHIO_API_KEY`: Your itch.io API key from `https://itch.io/user/settings/api-keys`.
+2. **Variable** `ITCHIO_TARGET`: Your itch.io project slug in `username/game-name` format (e.g., `gauravnavgire/saat-aath`).
+
