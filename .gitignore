@@ -13,3 +13,6 @@ mono_crash.*.json
 .DS_Store
 Thumbs.db
 *.tmp
+
+# Relay server dependencies
+relay_server/node_modules/

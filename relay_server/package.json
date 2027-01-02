@@ -1,0 +1,15 @@
+{
+  "name": "saat-aath-relay",
+  "version": "1.0.0",
+  "description": "Lightweight WebSocket room & password relay for Saat-Aath (7-8) Godot 4 multiplayer",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

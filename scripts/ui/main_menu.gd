@@ -12,14 +12,15 @@ var _rules_modal: PanelContainer
 var _lobby_modal: PanelContainer
 var _web_quit_note: Label
 
-var _host_port_input: LineEdit
+var _host_relay_input: LineEdit
 var _host_pass_input: LineEdit
-var _host_public_input: LineEdit
+var _host_room_output: LineEdit
 var _host_invite_output: LineEdit
 var _host_status_label: Label
 var _host_start_btn: Button
 var _host_stop_btn: Button
 
+var _join_relay_input: LineEdit
 var _join_link_input: LineEdit
 var _join_pass_input: LineEdit
 var _join_status_label: Label
@@ -326,22 +327,29 @@ func _connect_network_signals() -> void:
 	var net := _net()
 	if net != null:
 		net.lobby_status_changed.connect(_on_lobby_status_changed)
+		net.relay_room_created.connect(_on_relay_room_created)
 		net.connection_failed_msg.connect(_on_connection_failed_msg)
 		net.match_ready.connect(_on_match_ready)
 
-	var url_join := NetworkMgr.get_url_join_param()
-	if not url_join.is_empty() and _join_link_input != null:
-		_join_link_input.text = url_join
-		_lobby_modal.visible = true
+	var params := NetworkMgr.get_url_join_params()
+	if not params.is_empty():
+		if params.has("room_code") and _join_link_input != null:
+			_join_link_input.text = str(params["room_code"])
+			if params.has("relay_url") and _join_relay_input != null:
+				_join_relay_input.text = str(params["relay_url"])
+			_lobby_modal.visible = true
+		elif params.has("direct_url") and _join_link_input != null:
+			_join_link_input.text = str(params["direct_url"])
+			_lobby_modal.visible = true
 
 func _build_lobby_modal() -> void:
 	_lobby_modal = PanelContainer.new()
 	_lobby_modal.visible = false
 	_lobby_modal.set_anchors_preset(Control.PRESET_CENTER)
-	_lobby_modal.offset_left = -310
-	_lobby_modal.offset_right = 310
-	_lobby_modal.offset_top = -240
-	_lobby_modal.offset_bottom = 240
+	_lobby_modal.offset_left = -320
+	_lobby_modal.offset_right = 320
+	_lobby_modal.offset_top = -255
+	_lobby_modal.offset_bottom = 255
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color("#0f172a")
 	style.border_color = Color("#60a5fa")
@@ -359,102 +367,50 @@ func _build_lobby_modal() -> void:
 	_lobby_modal.add_child(vbox)
 
 	var title := Label.new()
-	title.text = "2 Player Online (Anonymous Host & Join)"
+	title.text = "2 Player Online (Host & Join in Browser or Desktop)"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 20)
+	title.add_theme_font_size_override("font_size", 19)
 	title.add_theme_color_override("font_color", Color("#bfdbfe"))
 	vbox.add_child(title)
 
 	var tabs := TabContainer.new()
-	tabs.custom_minimum_size = Vector2(560, 340)
+	tabs.custom_minimum_size = Vector2(580, 370)
 	vbox.add_child(tabs)
 
-	# --- Tab 1: Join Game (Put first if opened on Web, or Host first) ---
-	var join_tab := VBoxContainer.new()
-	join_tab.name = "Join Game"
-	join_tab.add_theme_constant_override("separation", 10)
-	tabs.add_child(join_tab)
-
-	var join_info := Label.new()
-	join_info.text = "Paste the host's Invite Link (or ws:// / wss:// address) and enter the room password:"
-	join_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	join_info.add_theme_font_size_override("font_size", 13)
-	join_info.add_theme_color_override("font_color", Color("#cbd5e1"))
-	join_tab.add_child(join_info)
-
-	var link_lbl := Label.new()
-	link_lbl.text = "Invite Link or Host Address:"
-	join_tab.add_child(link_lbl)
-
-	_join_link_input = LineEdit.new()
-	_join_link_input.placeholder_text = "e.g. wss://your-host.trycloudflare.com or 127.0.0.1:8910"
-	join_tab.add_child(_join_link_input)
-
-	var jpass_lbl := Label.new()
-	jpass_lbl.text = "Room Password:"
-	join_tab.add_child(jpass_lbl)
-
-	_join_pass_input = LineEdit.new()
-	_join_pass_input.placeholder_text = "Enter room password"
-	join_tab.add_child(_join_pass_input)
-
-	var join_btn := Button.new()
-	join_btn.text = "Connect & Join"
-	join_btn.custom_minimum_size = Vector2(180, 40)
-	join_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	join_btn.pressed.connect(_on_join_submit)
-	join_tab.add_child(join_btn)
-
-	_join_status_label = Label.new()
-	_join_status_label.text = ""
-	_join_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_join_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_join_status_label.add_theme_color_override("font_color", Color("#fde047"))
-	join_tab.add_child(_join_status_label)
-
-	# --- Tab 2: Host Game ---
+	# --- Tab 1: Host Game ---
 	var host_tab := VBoxContainer.new()
 	host_tab.name = "Host Game"
 	host_tab.add_theme_constant_override("separation", 8)
 	tabs.add_child(host_tab)
 
 	var host_info := Label.new()
-	host_info.text = "Start a WebSocket server (Desktop). Share the Invite Link & Password with your opponent."
+	host_info.text = "Create a private 2-player room via the Relay (works directly inside itch.io!)."
 	host_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	host_info.add_theme_font_size_override("font_size", 13)
 	host_info.add_theme_color_override("font_color", Color("#cbd5e1"))
 	host_tab.add_child(host_info)
 
-	var row1 := HBoxContainer.new()
-	row1.add_theme_constant_override("separation", 10)
-	host_tab.add_child(row1)
+	var relay_lbl := Label.new()
+	relay_lbl.text = "Relay Server URL:"
+	host_tab.add_child(relay_lbl)
 
-	var port_lbl := Label.new()
-	port_lbl.text = "Port:"
-	row1.add_child(port_lbl)
+	_host_relay_input = LineEdit.new()
+	_host_relay_input.text = NetworkMgr.DEFAULT_RELAY_URL
+	_host_relay_input.placeholder_text = "wss://your-relay.onrender.com or ws://localhost:8910"
+	host_tab.add_child(_host_relay_input)
 
-	_host_port_input = LineEdit.new()
-	_host_port_input.text = str(NetworkMgr.DEFAULT_PORT)
-	_host_port_input.custom_minimum_size = Vector2(90, 0)
-	row1.add_child(_host_port_input)
+	var pass_row := HBoxContainer.new()
+	pass_row.add_theme_constant_override("separation", 10)
+	host_tab.add_child(pass_row)
 
 	var hpass_lbl := Label.new()
-	hpass_lbl.text = "Password:"
-	row1.add_child(hpass_lbl)
+	hpass_lbl.text = "Room Password:"
+	pass_row.add_child(hpass_lbl)
 
 	_host_pass_input = LineEdit.new()
 	_host_pass_input.text = _generate_room_code()
 	_host_pass_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row1.add_child(_host_pass_input)
-
-	var pub_lbl := Label.new()
-	pub_lbl.text = "Public Address / Tunnel URL (optional, for internet link):"
-	host_tab.add_child(pub_lbl)
-
-	_host_public_input = LineEdit.new()
-	_host_public_input.placeholder_text = "e.g. wss://my-tunnel.trycloudflare.com or your-ip:8910"
-	_host_public_input.text_changed.connect(func(_t: String) -> void: _update_invite_link_preview())
-	host_tab.add_child(_host_public_input)
+	pass_row.add_child(_host_pass_input)
 
 	var host_btns := HBoxContainer.new()
 	host_btns.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -462,17 +418,31 @@ func _build_lobby_modal() -> void:
 	host_tab.add_child(host_btns)
 
 	_host_start_btn = Button.new()
-	_host_start_btn.text = "Start Hosting"
-	_host_start_btn.custom_minimum_size = Vector2(150, 38)
+	_host_start_btn.text = "Create Room & Host"
+	_host_start_btn.custom_minimum_size = Vector2(180, 38)
 	_host_start_btn.pressed.connect(_on_host_start_pressed)
 	host_btns.add_child(_host_start_btn)
 
 	_host_stop_btn = Button.new()
-	_host_stop_btn.text = "Stop Hosting"
+	_host_stop_btn.text = "Leave Room"
 	_host_stop_btn.custom_minimum_size = Vector2(140, 38)
 	_host_stop_btn.visible = false
 	_host_stop_btn.pressed.connect(_on_host_stop_pressed)
 	host_btns.add_child(_host_stop_btn)
+
+	var code_row := HBoxContainer.new()
+	code_row.add_theme_constant_override("separation", 8)
+	host_tab.add_child(code_row)
+
+	var code_lbl := Label.new()
+	code_lbl.text = "Room Code:"
+	code_row.add_child(code_lbl)
+
+	_host_room_output = LineEdit.new()
+	_host_room_output.editable = false
+	_host_room_output.placeholder_text = "(created after clicking Host)"
+	_host_room_output.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	code_row.add_child(_host_room_output)
 
 	var inv_row := HBoxContainer.new()
 	inv_row.add_theme_constant_override("separation", 8)
@@ -480,6 +450,7 @@ func _build_lobby_modal() -> void:
 
 	_host_invite_output = LineEdit.new()
 	_host_invite_output.editable = false
+	_host_invite_output.placeholder_text = "Invite link will appear here..."
 	_host_invite_output.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	inv_row.add_child(_host_invite_output)
 
@@ -498,7 +469,56 @@ func _build_lobby_modal() -> void:
 	_host_status_label.add_theme_color_override("font_color", Color("#6ee7b7"))
 	host_tab.add_child(_host_status_label)
 
-	_update_invite_link_preview()
+	# --- Tab 2: Join Game ---
+	var join_tab := VBoxContainer.new()
+	join_tab.name = "Join Game"
+	join_tab.add_theme_constant_override("separation", 8)
+	tabs.add_child(join_tab)
+
+	var join_info := Label.new()
+	join_info.text = "Enter the host's Room Code (or paste Invite Link) and Password:"
+	join_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	join_info.add_theme_font_size_override("font_size", 13)
+	join_info.add_theme_color_override("font_color", Color("#cbd5e1"))
+	join_tab.add_child(join_info)
+
+	var link_lbl := Label.new()
+	link_lbl.text = "Room Code or Invite Link:"
+	join_tab.add_child(link_lbl)
+
+	_join_link_input = LineEdit.new()
+	_join_link_input.placeholder_text = "e.g. K7P9M2 or https://...?room=K7P9M2"
+	join_tab.add_child(_join_link_input)
+
+	var jpass_lbl := Label.new()
+	jpass_lbl.text = "Room Password:"
+	join_tab.add_child(jpass_lbl)
+
+	_join_pass_input = LineEdit.new()
+	_join_pass_input.placeholder_text = "Enter room password"
+	join_tab.add_child(_join_pass_input)
+
+	var jrelay_lbl := Label.new()
+	jrelay_lbl.text = "Relay Server URL:"
+	join_tab.add_child(jrelay_lbl)
+
+	_join_relay_input = LineEdit.new()
+	_join_relay_input.text = NetworkMgr.DEFAULT_RELAY_URL
+	join_tab.add_child(_join_relay_input)
+
+	var join_btn := Button.new()
+	join_btn.text = "Join Room"
+	join_btn.custom_minimum_size = Vector2(180, 40)
+	join_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	join_btn.pressed.connect(_on_join_submit)
+	join_tab.add_child(join_btn)
+
+	_join_status_label = Label.new()
+	_join_status_label.text = ""
+	_join_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_join_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_join_status_label.add_theme_color_override("font_color", Color("#fde047"))
+	join_tab.add_child(_join_status_label)
 
 	var close_btn := Button.new()
 	close_btn.text = "Cancel / Back"
@@ -521,23 +541,16 @@ func _generate_room_code() -> String:
 		code += chars[randi() % chars.length()]
 	return code
 
-func _update_invite_link_preview() -> void:
-	if _host_invite_output == null:
-		return
-	var port := int(_host_port_input.text) if _host_port_input.text.is_valid_int() else NetworkMgr.DEFAULT_PORT
-	_host_invite_output.text = NetworkMgr.build_invite_link(_host_public_input.text, port)
-
 func _on_host_start_pressed() -> void:
-	var port := int(_host_port_input.text) if _host_port_input.text.is_valid_int() else NetworkMgr.DEFAULT_PORT
+	var relay_url := _host_relay_input.text.strip_edges()
 	var pass_str := _host_pass_input.text.strip_edges()
 	if pass_str.is_empty():
 		_host_status_label.text = "Please enter a room password."
 		return
-	_update_invite_link_preview()
 	var net := _net()
 	if net == null:
 		return
-	var err: int = net.host_game(port, pass_str)
+	var err: int = net.host_via_relay(relay_url, pass_str)
 	if err == OK:
 		_host_start_btn.visible = false
 		_host_stop_btn.visible = true
@@ -548,14 +561,28 @@ func _on_host_stop_pressed() -> void:
 		net.leave_game()
 	_host_start_btn.visible = true
 	_host_stop_btn.visible = false
-	_host_status_label.text = "Server stopped."
+	_host_room_output.text = ""
+	_host_invite_output.text = ""
+	_host_status_label.text = "Left room."
+
+func _on_relay_room_created(code: String, invite_link: String) -> void:
+	if _host_room_output != null:
+		_host_room_output.text = code
+	if _host_invite_output != null:
+		_host_invite_output.text = invite_link
 
 func _on_join_submit() -> void:
-	var link := _join_link_input.text.strip_edges()
+	var code_or_link := _join_link_input.text.strip_edges()
 	var pass_str := _join_pass_input.text.strip_edges()
+	var relay_url := _join_relay_input.text.strip_edges()
 	var net := _net()
-	if net != null:
-		net.join_game(link, pass_str)
+	if net == null:
+		return
+	# If user pasted a direct ws://host:port without room=, connect directly; otherwise use Relay
+	if (code_or_link.begins_with("ws://") or code_or_link.begins_with("wss://")) and not ("room=" in code_or_link):
+		net.join_game(code_or_link, pass_str)
+	else:
+		net.join_via_relay(relay_url, code_or_link, pass_str)
 
 func _on_lobby_status_changed(text: String) -> void:
 	if _host_status_label != null:
