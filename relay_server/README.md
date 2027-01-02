@@ -2,6 +2,23 @@
 
 A tiny Node.js WebSocket relay that lets two players **host and join directly inside itch.io (Web)** or Desktop using a **Room Code** + **Password**, without port-forwarding or `cloudflared`.
 
+## Deploy to Fly.io
+1. Install `flyctl` and log in:
+   ```bash
+   fly auth login
+   ```
+2. From the `relay_server/` directory, deploy using `fly.toml`:
+   ```bash
+   cd relay_server
+   fly launch --copy-config --yes
+   ```
+   *(If `saat-aath-relay` is already taken on Fly.io, pick a unique app name when prompted or edit `app = "..."` in `fly.toml` and run `fly deploy`.)*
+3. Your WebSocket Relay URL will be:
+   ```text
+   wss://<your-fly-app-name>.fly.dev
+   ```
+   The game defaults to `wss://saat-aath-relay.fly.dev` in `scripts/core/network_manager.gd` (`DEFAULT_RELAY_URL`), and you can also paste any `wss://...` URL directly into the **Relay Server URL** field in **2 Player (Online)**.
+
 ## Local Testing
 ```bash
 cd relay_server
@@ -9,9 +26,3 @@ npm install
 npm start
 # Listening on ws://localhost:8910
 ```
-
-## Free Cloud Deployment (Render.com / Railway / Fly.io)
-1. Push this repo to GitHub (already done).
-2. On [Render.com](https://render.com), click **New → Web Service**, connect `gauravnavgire/saat-aath-godot`, set **Root Directory** to `relay_server`, **Build Command** to `npm install`, **Start Command** to `npm start`, and choose the **Free** plan.
-3. Once deployed, Render gives you an HTTPS URL like `https://saat-aath-relay.onrender.com`.
-4. Use `wss://saat-aath-relay.onrender.com` as your Relay URL in `NetworkManager.DEFAULT_RELAY_URL` (in `scripts/core/network_manager.gd`) or paste it into the **Relay URL** box in the game's **2 Player (Online)** menu!

@@ -8,7 +8,7 @@ signal connection_failed_msg(reason: String)
 signal match_ready()
 
 const DEFAULT_PORT := 8910
-const DEFAULT_RELAY_URL := "wss://saat-aath-relay.onrender.com"
+const DEFAULT_RELAY_URL := "wss://saat-aath-relay.fly.dev"
 const RelayPeer := preload("res://scripts/core/relay_multiplayer_peer.gd")
 
 var is_multiplayer: bool = false
